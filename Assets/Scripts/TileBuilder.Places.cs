@@ -38,7 +38,7 @@ public static partial class TileBuilder {
             if (!(ped || indoor && r.Kind is "footway" or "corridor" or "other") || r.pts.Length < 2) continue;
             bool touches = false; foreach (var p in r.pts) if (Geo.Inside(outer, p)) { touches = true; break; }
             if (!touches) continue;
-            float half = ped ? 4.5f : 1.9f;
+            float half = ped ? 4.5f : 3.0f;
             for (int k = 0; k + 1 < r.pts.Length; k++) {
                 Vector2 a = UV(r.pts[k]), c = UV(r.pts[k + 1]); float hc = half / MC;
                 int i0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, c.x) - hc)), i1 = Mathf.Min(nu - 1, Mathf.CeilToInt(Mathf.Max(a.x, c.x) + hc));

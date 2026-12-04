@@ -30,36 +30,21 @@ public class BenchTmp : MonoBehaviour {
         log.WriteLine($"Nordstan doors {mall.Count}: " + string.Join(", ", mall.Take(25).Select(d => d.name)));
         if (mall.Count > 0) {
             var d = mall[0];
-            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * 2.5f + Vector3.up * .1f, Mathf.Atan2(-d.n.x, -d.n.y) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
+            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * .7f + Vector3.up * .1f, Mathf.Atan2(-d.n.x, -d.n.y) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
             yield return Shot("nordstan_shopfront");
-            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * 2.5f + Vector3.up * .1f, Mathf.Atan2(d.n.y, -d.n.x) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
+            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * .7f + Vector3.up * .1f, Mathf.Atan2(d.n.y, -d.n.x) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
             yield return Shot("nordstan_street");
             log.WriteLine($"in Nordstan at {w.player.transform.position}, street '{w.Street}'");
         }
-        // a shop front on an ordinary street near Domkyrkan
-        var dk = Geo.World(57.70395, 11.96230);
-        var street = doors.Where(d => (new Vector2(d.pos.x, d.pos.z) - new Vector2(ns.x, ns.z)).magnitude > 250).OrderBy(d => (d.pos - dk).sqrMagnitude).Take(3).ToList();
-        int si = 0;
-        foreach (var d in street) {
-            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * 5f + Vector3.up * .1f, Mathf.Atan2(-d.n.x, -d.n.y) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
-            c.localRotation = Quaternion.Euler(-8, 0, 0); yield return Shot($"storefront_{si++}"); log.WriteLine($"storefront {d.name} ({d.kind}) at {d.pos}");
-        }
-        c.localRotation = Quaternion.Euler(4, 0, 0);
-        // interiors of a few kinds
-        foreach (var kind in new[] { "amenity=cafe", "amenity=restaurant", "shop=supermarket", "shop=clothes", "shop=hairdresser", "tourism=hotel", "amenity=pub", "amenity=place_of_worship", "office=company" }) {
-            var d = doors.Where(x => x.kind == kind).OrderBy(x => x.pos.sqrMagnitude).FirstOrDefault();
-            if (d == null) { log.WriteLine($"no door of kind {kind}"); continue; }
-            Interiors.I.Enter(d); yield return new WaitForSeconds(1.2f);
-            w.player.frozen = true; c.localRotation = Quaternion.Euler(8, 0, 0);
-            yield return Shot("inside_" + kind.Replace('=', '_'));
-            log.WriteLine($"inside {d.name} ({kind}): pos {w.player.transform.position}, where '{Interiors.I.Where}', hint '{Interiors.I.Hint}', fps {1 / Time.smoothDeltaTime:0}");
-            w.player.frozen = false; Interiors.I.Exit(); yield return new WaitForSeconds(.5f);
-            log.WriteLine($"  out at {w.player.transform.position}, ground {Ground.At(w.player.transform.position.x, w.player.transform.position.z):0.0}");
-        }
-        // Brunnsparken canal against the photo
+        // trams at Korsvägen, where the 2022 scan had the Västlänken pit
+        c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); w.player.frozen = false;
+        w.GoTo(8); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(25);
         w.player.frozen = true; c.SetParent(null);
-        var cn = Geo.World(57.7065706, 11.9672161); c.position = cn + new Vector3(10, Ground.At(cn.x, cn.z) + 22, -55); c.rotation = Quaternion.Euler(24, -10, 0); yield return Shot("brunnsparken_canal");
-        c.position = cn + new Vector3(-30, Ground.At(cn.x, cn.z) + 3, -20); c.rotation = Quaternion.Euler(6, 60, 0); yield return Shot("brunnsparken_canal_low");
+        var kv = Geo.World(57.6969, 11.9862); float kg = Ground.At(kv.x, kv.z);
+        var pit = new Vector3(kv.x + 80, 0, kv.z - 80);
+        c.position = new Vector3(pit.x - 20, Ground.At(pit.x - 20, pit.z + 90) + 30, pit.z + 90); c.rotation = Quaternion.Euler(28, 170, 0); yield return Shot("korsvagen_trams");
+        c.position = new Vector3(pit.x - 70, Ground.At(pit.x - 70, pit.z + 10) + 3, pit.z + 10); c.rotation = Quaternion.Euler(3, 110, 0); yield return Shot("korsvagen_trams_low");
+        log.WriteLine($"Korsvägen ground {kg:0.0}, transit {Transit.I.LiveCount}");
         log.WriteLine("done"); log.Close();
         Application.Quit();
     }

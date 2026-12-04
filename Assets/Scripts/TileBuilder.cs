@@ -89,7 +89,7 @@ public static partial class TileBuilder {
             if ((r.flags & GbgTile.FTunnel) != 0 || r.pts.Length < 2) continue;
             bool tram = r.Kind == "tram", bridge = (r.flags & GbgTile.FBridge) != 0;
             var buf = bridge ? bridges : roads;
-            var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, .075f);
+            var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, .075f, tram ? .07f : .04f);
             Ribbon(buf, "ballast", pts, tram ? 2.6f : 3.4f, Add(hs, -.04f), Color.white, true);
             if (!bridge) stamps.Add((pts, Add(hs, -.1f), tram ? 1.6f : 2.0f));
             foreach (float off in new[] { -.7175f, .7175f }) Ribbon(buf, "rail", Offset(pts, off), .075f, Add(hs, .04f), Color.white, false);
@@ -213,7 +213,7 @@ public static partial class TileBuilder {
     }
     /// Height of each point: ground plus 'lift'. A bridge runs straight between its two ends instead
     /// (an end that sits over water, where the way was cut at a tile edge, takes the other end's height).
-    static float[] LineHeights(Vector2[] pts, bool bridge, float lift) {
+    static float[] LineHeights(Vector2[] pts, bool bridge, float lift, float maxGrade = 0) {
         var h = new float[pts.Length];
         if (!bridge) {
             // ground profile smoothed along the line (about 30 m window), pinned to the true ground at the ends
@@ -226,6 +226,12 @@ public static partial class TileBuilder {
                 float pin = Mathf.Clamp01(Mathf.Min(arc[k], arc[n - 1] - arc[k]) / 15);
                 h[k] = Mathf.Lerp(raw[k], sum / ws, pin) + lift;
             }
+            // trams can't climb what a street can: hold the grade down, keeping the ends where they meet the next piece
+            if (maxGrade > 0 && n > 2)
+                for (int it = 0; it < 4; it++) {
+                    for (int k = 1; k < n - 1; k++) { float g = maxGrade * (arc[k] - arc[k - 1]); h[k] = Mathf.Clamp(h[k], h[k - 1] - g, h[k - 1] + g); }
+                    for (int k = n - 2; k > 0; k--) { float g = maxGrade * (arc[k + 1] - arc[k]); h[k] = Mathf.Clamp(h[k], h[k + 1] - g, h[k + 1] + g); }
+                }
             return h;
         }
         float a = Gy(pts[0]), b = Gy(pts[^1]);

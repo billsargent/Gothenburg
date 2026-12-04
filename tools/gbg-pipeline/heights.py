@@ -222,6 +222,7 @@ def tile_heights(tiles, tile_size, hn, water_kind):
     land = np.where(valid, w * np.nan_to_num(city) + (1 - w) * land, land)
     land = np.maximum(land, 0.3)
     print(f"city elevation model: {got} tiles with data")
+    land = fill_pits(land, water, level)
     out = np.where(water, level, land)
 
     for (i, j), t in tiles.items():
@@ -229,6 +230,67 @@ def tile_heights(tiles, tile_size, hn, water_kind):
             continue
         a0, b0 = (i - i0) * (hn - 1), (j - j0) * (hn - 1)
         t.heights = [float(v) for v in out[b0:b0 + hn, a0:a0 + hn].ravel()]
+
+
+MAX_PIT_CELLS = 1200  # 8 m cells: about 7.7 ha
+MAX_PIT_DEPTH = 9.0   # metres
+
+
+def fill_pits(land, water, level):
+    """Fill hollows that have no outlet to water or the edge of the grid (priority flood).
+
+    The 2022 laser scan caught building sites that are back at street level now. The worst is the Västlänken
+    station pit at Korsvägen, about 6 m deep, which tram tracks dipped into. Real ground in Göteborg drains to the
+    sea or a lake (lakes are water cells), so a closed hollow on land is almost always a hole that has since been
+    built over.
+    """
+    import heapq
+    nz, nx = land.shape
+    out = land.copy()
+    seen = np.zeros(land.shape, bool)
+    heap = []
+    for z in range(nz):
+        for x in range(nx):
+            if water[z, x] or z in (0, nz - 1) or x in (0, nx - 1):
+                seen[z, x] = True
+                heapq.heappush(heap, (float(level[z, x] if water[z, x] else land[z, x]), z, x))
+    while heap:
+        hcur, z, x = heapq.heappop(heap)
+        for dz in (-1, 0, 1):
+            for dx in (-1, 0, 1):
+                a, b = z + dz, x + dx
+                if (dz or dx) and 0 <= a < nz and 0 <= b < nx and not seen[a, b]:
+                    seen[a, b] = True
+                    v = max(float(out[a, b]), hcur)
+                    out[a, b] = v
+                    heapq.heappush(heap, (v, a, b))
+    # keep only small, shallow hollows (building pits). Large or deep ones are real valleys that drain
+    # through culverts under an embankment, which an 8 m grid can't see.
+    raised = out - land
+    lab = np.zeros(land.shape, np.int32)
+    kept = reverted = 0
+    for z0 in range(nz):
+        for x0 in range(nx):
+            if raised[z0, x0] <= .3 or lab[z0, x0]:
+                continue
+            lab[z0, x0] = 1
+            stack, cells = [(z0, x0)], []
+            while stack:
+                z, x = stack.pop()
+                cells.append((z, x))
+                for a, b in ((z + 1, x), (z - 1, x), (z, x + 1), (z, x - 1)):
+                    if 0 <= a < nz and 0 <= b < nx and not lab[a, b] and raised[a, b] > .3:
+                        lab[a, b] = 1
+                        stack.append((a, b))
+            zs, xs = zip(*cells)
+            if len(cells) > MAX_PIT_CELLS or raised[zs, xs].max() > MAX_PIT_DEPTH:
+                out[zs, xs] = land[zs, xs]
+                reverted += 1
+            else:
+                kept += 1
+    raised = out - land
+    print(f"filled hollows: {kept} filled ({(raised > 1).sum()} cells over 1 m, deepest {raised.max():.1f} m), {reverted} left as valleys")
+    return out
 
 
 def main():
