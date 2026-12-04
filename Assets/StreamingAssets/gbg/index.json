@@ -1,5 +1,5 @@
 {
- "version": 1,
+ "version": 2,
  "tile": 512.0,
  "origin_latlon": [
   57.70716,
@@ -11,10 +11,10 @@
  ],
  "crs": "EPSG:3006",
  "bbox": [
-  57.696,
+  57.644,
   11.93,
   57.716,
-  11.986
+  12.145
  ],
  "tiles": [
   {
@@ -22,7 +22,7 @@
    "j": -3,
    "file": "t_-5_-3.bin",
    "roads": 481,
-   "buildings": 75,
+   "buildings": 85,
    "stops": 2
   },
   {
@@ -30,7 +30,7 @@
    "j": -2,
    "file": "t_-5_-2.bin",
    "roads": 281,
-   "buildings": 52,
+   "buildings": 59,
    "stops": 4
   },
   {
@@ -62,7 +62,7 @@
    "j": 2,
    "file": "t_-5_2.bin",
    "roads": 183,
-   "buildings": 106,
+   "buildings": 111,
    "stops": 6
   },
   {
@@ -70,7 +70,7 @@
    "j": -3,
    "file": "t_-4_-3.bin",
    "roads": 362,
-   "buildings": 90,
+   "buildings": 94,
    "stops": 11
   },
   {
@@ -78,7 +78,7 @@
    "j": -2,
    "file": "t_-4_-2.bin",
    "roads": 275,
-   "buildings": 70,
+   "buildings": 76,
    "stops": 4
   },
   {
@@ -86,7 +86,7 @@
    "j": -1,
    "file": "t_-4_-1.bin",
    "roads": 67,
-   "buildings": 31,
+   "buildings": 46,
    "stops": 2
   },
   {
@@ -94,7 +94,7 @@
    "j": 0,
    "file": "t_-4_0.bin",
    "roads": 227,
-   "buildings": 67,
+   "buildings": 94,
    "stops": 4
   },
   {
@@ -118,7 +118,7 @@
    "j": -3,
    "file": "t_-3_-3.bin",
    "roads": 683,
-   "buildings": 170,
+   "buildings": 176,
    "stops": 10
   },
   {
@@ -126,7 +126,7 @@
    "j": -2,
    "file": "t_-3_-2.bin",
    "roads": 471,
-   "buildings": 215,
+   "buildings": 219,
    "stops": 8
   },
   {
@@ -134,7 +134,7 @@
    "j": -1,
    "file": "t_-3_-1.bin",
    "roads": 19,
-   "buildings": 1,
+   "buildings": 3,
    "stops": 0
   },
   {
@@ -142,7 +142,7 @@
    "j": 0,
    "file": "t_-3_0.bin",
    "roads": 158,
-   "buildings": 55,
+   "buildings": 56,
    "stops": 0
   },
   {
@@ -150,7 +150,7 @@
    "j": 1,
    "file": "t_-3_1.bin",
    "roads": 202,
-   "buildings": 32,
+   "buildings": 35,
    "stops": 4
   },
   {
@@ -158,7 +158,7 @@
    "j": 2,
    "file": "t_-3_2.bin",
    "roads": 158,
-   "buildings": 100,
+   "buildings": 107,
    "stops": 5
   },
   {
@@ -174,7 +174,7 @@
    "j": -2,
    "file": "t_-2_-2.bin",
    "roads": 514,
-   "buildings": 260,
+   "buildings": 266,
    "stops": 8
   },
   {
@@ -182,7 +182,7 @@
    "j": -1,
    "file": "t_-2_-1.bin",
    "roads": 309,
-   "buildings": 82,
+   "buildings": 89,
    "stops": 8
   },
   {
@@ -206,7 +206,7 @@
    "j": 2,
    "file": "t_-2_2.bin",
    "roads": 275,
-   "buildings": 33,
+   "buildings": 34,
    "stops": 2
   },
   {
@@ -222,7 +222,7 @@
    "j": -2,
    "file": "t_-1_-2.bin",
    "roads": 442,
-   "buildings": 107,
+   "buildings": 110,
    "stops": 9
   },
   {
@@ -230,7 +230,7 @@
    "j": -1,
    "file": "t_-1_-1.bin",
    "roads": 407,
-   "buildings": 185,
+   "buildings": 217,
    "stops": 12
   },
   {
@@ -238,7 +238,7 @@
    "j": 0,
    "file": "t_-1_0.bin",
    "roads": 230,
-   "buildings": 155,
+   "buildings": 162,
    "stops": 7
   },
   {
@@ -246,7 +246,7 @@
    "j": 1,
    "file": "t_-1_1.bin",
    "roads": 74,
-   "buildings": 11,
+   "buildings": 15,
    "stops": 0
   },
   {
@@ -259,10 +259,18 @@
   },
   {
    "i": 0,
+   "j": -4,
+   "file": "t_0_-4.bin",
+   "roads": 545,
+   "buildings": 131,
+   "stops": 9
+  },
+  {
+   "i": 0,
    "j": -3,
    "file": "t_0_-3.bin",
    "roads": 406,
-   "buildings": 107,
+   "buildings": 113,
    "stops": 2
   },
   {
@@ -270,7 +278,7 @@
    "j": -2,
    "file": "t_0_-2.bin",
    "roads": 500,
-   "buildings": 162,
+   "buildings": 164,
    "stops": 13
   },
   {
@@ -278,7 +286,7 @@
    "j": -1,
    "file": "t_0_-1.bin",
    "roads": 381,
-   "buildings": 106,
+   "buildings": 123,
    "stops": 10
   },
   {
@@ -286,7 +294,7 @@
    "j": 0,
    "file": "t_0_0.bin",
    "roads": 384,
-   "buildings": 99,
+   "buildings": 105,
    "stops": 47
   },
   {
@@ -294,7 +302,7 @@
    "j": 1,
    "file": "t_0_1.bin",
    "roads": 204,
-   "buildings": 14,
+   "buildings": 39,
    "stops": 3
   },
   {
@@ -307,10 +315,26 @@
   },
   {
    "i": 1,
+   "j": -5,
+   "file": "t_1_-5.bin",
+   "roads": 404,
+   "buildings": 196,
+   "stops": 6
+  },
+  {
+   "i": 1,
+   "j": -4,
+   "file": "t_1_-4.bin",
+   "roads": 260,
+   "buildings": 143,
+   "stops": 7
+  },
+  {
+   "i": 1,
    "j": -3,
    "file": "t_1_-3.bin",
    "roads": 288,
-   "buildings": 105,
+   "buildings": 127,
    "stops": 3
   },
   {
@@ -318,7 +342,7 @@
    "j": -2,
    "file": "t_1_-2.bin",
    "roads": 376,
-   "buildings": 108,
+   "buildings": 110,
    "stops": 4
   },
   {
@@ -326,7 +350,7 @@
    "j": -1,
    "file": "t_1_-1.bin",
    "roads": 324,
-   "buildings": 38,
+   "buildings": 47,
    "stops": 3
   },
   {
@@ -334,7 +358,7 @@
    "j": 0,
    "file": "t_1_0.bin",
    "roads": 189,
-   "buildings": 44,
+   "buildings": 49,
    "stops": 2
   },
   {
@@ -355,10 +379,34 @@
   },
   {
    "i": 2,
+   "j": -6,
+   "file": "t_2_-6.bin",
+   "roads": 212,
+   "buildings": 100,
+   "stops": 0
+  },
+  {
+   "i": 2,
+   "j": -5,
+   "file": "t_2_-5.bin",
+   "roads": 393,
+   "buildings": 296,
+   "stops": 0
+  },
+  {
+   "i": 2,
+   "j": -4,
+   "file": "t_2_-4.bin",
+   "roads": 231,
+   "buildings": 92,
+   "stops": 5
+  },
+  {
+   "i": 2,
    "j": -3,
    "file": "t_2_-3.bin",
    "roads": 297,
-   "buildings": 112,
+   "buildings": 120,
    "stops": 12
   },
   {
@@ -366,7 +414,7 @@
    "j": -2,
    "file": "t_2_-2.bin",
    "roads": 189,
-   "buildings": 44,
+   "buildings": 47,
    "stops": 1
   },
   {
@@ -374,7 +422,7 @@
    "j": -1,
    "file": "t_2_-1.bin",
    "roads": 188,
-   "buildings": 56,
+   "buildings": 65,
    "stops": 3
   },
   {
@@ -382,7 +430,7 @@
    "j": 0,
    "file": "t_2_0.bin",
    "roads": 218,
-   "buildings": 65,
+   "buildings": 74,
    "stops": 6
   },
   {
@@ -399,6 +447,766 @@
    "file": "t_2_2.bin",
    "roads": 168,
    "buildings": 19,
+   "stops": 0
+  },
+  {
+   "i": 3,
+   "j": -7,
+   "file": "t_3_-7.bin",
+   "roads": 181,
+   "buildings": 170,
+   "stops": 8
+  },
+  {
+   "i": 3,
+   "j": -6,
+   "file": "t_3_-6.bin",
+   "roads": 260,
+   "buildings": 115,
+   "stops": 3
+  },
+  {
+   "i": 3,
+   "j": -5,
+   "file": "t_3_-5.bin",
+   "roads": 198,
+   "buildings": 50,
+   "stops": 6
+  },
+  {
+   "i": 3,
+   "j": -4,
+   "file": "t_3_-4.bin",
+   "roads": 125,
+   "buildings": 90,
+   "stops": 0
+  },
+  {
+   "i": 3,
+   "j": -3,
+   "file": "t_3_-3.bin",
+   "roads": 283,
+   "buildings": 271,
+   "stops": 8
+  },
+  {
+   "i": 3,
+   "j": -2,
+   "file": "t_3_-2.bin",
+   "roads": 177,
+   "buildings": 245,
+   "stops": 4
+  },
+  {
+   "i": 3,
+   "j": -1,
+   "file": "t_3_-1.bin",
+   "roads": 174,
+   "buildings": 112,
+   "stops": 0
+  },
+  {
+   "i": 4,
+   "j": -8,
+   "file": "t_4_-8.bin",
+   "roads": 155,
+   "buildings": 60,
+   "stops": 7
+  },
+  {
+   "i": 4,
+   "j": -7,
+   "file": "t_4_-7.bin",
+   "roads": 90,
+   "buildings": 30,
+   "stops": 2
+  },
+  {
+   "i": 4,
+   "j": -6,
+   "file": "t_4_-6.bin",
+   "roads": 189,
+   "buildings": 68,
+   "stops": 4
+  },
+  {
+   "i": 4,
+   "j": -5,
+   "file": "t_4_-5.bin",
+   "roads": 135,
+   "buildings": 169,
+   "stops": 0
+  },
+  {
+   "i": 4,
+   "j": -4,
+   "file": "t_4_-4.bin",
+   "roads": 183,
+   "buildings": 262,
+   "stops": 4
+  },
+  {
+   "i": 4,
+   "j": -3,
+   "file": "t_4_-3.bin",
+   "roads": 181,
+   "buildings": 395,
+   "stops": 3
+  },
+  {
+   "i": 4,
+   "j": -2,
+   "file": "t_4_-2.bin",
+   "roads": 200,
+   "buildings": 236,
+   "stops": 4
+  },
+  {
+   "i": 5,
+   "j": -8,
+   "file": "t_5_-8.bin",
+   "roads": 50,
+   "buildings": 7,
+   "stops": 2
+  },
+  {
+   "i": 5,
+   "j": -7,
+   "file": "t_5_-7.bin",
+   "roads": 97,
+   "buildings": 25,
+   "stops": 2
+  },
+  {
+   "i": 5,
+   "j": -6,
+   "file": "t_5_-6.bin",
+   "roads": 80,
+   "buildings": 32,
+   "stops": 2
+  },
+  {
+   "i": 5,
+   "j": -5,
+   "file": "t_5_-5.bin",
+   "roads": 48,
+   "buildings": 36,
+   "stops": 0
+  },
+  {
+   "i": 5,
+   "j": -4,
+   "file": "t_5_-4.bin",
+   "roads": 25,
+   "buildings": 6,
+   "stops": 0
+  },
+  {
+   "i": 5,
+   "j": -3,
+   "file": "t_5_-3.bin",
+   "roads": 43,
+   "buildings": 10,
+   "stops": 0
+  },
+  {
+   "i": 6,
+   "j": -9,
+   "file": "t_6_-9.bin",
+   "roads": 59,
+   "buildings": 15,
+   "stops": 0
+  },
+  {
+   "i": 6,
+   "j": -8,
+   "file": "t_6_-8.bin",
+   "roads": 72,
+   "buildings": 3,
+   "stops": 0
+  },
+  {
+   "i": 6,
+   "j": -7,
+   "file": "t_6_-7.bin",
+   "roads": 81,
+   "buildings": 23,
+   "stops": 2
+  },
+  {
+   "i": 6,
+   "j": -6,
+   "file": "t_6_-6.bin",
+   "roads": 43,
+   "buildings": 66,
+   "stops": 0
+  },
+  {
+   "i": 6,
+   "j": -5,
+   "file": "t_6_-5.bin",
+   "roads": 17,
+   "buildings": 19,
+   "stops": 0
+  },
+  {
+   "i": 6,
+   "j": -4,
+   "file": "t_6_-4.bin",
+   "roads": 22,
+   "buildings": 3,
+   "stops": 0
+  },
+  {
+   "i": 7,
+   "j": -9,
+   "file": "t_7_-9.bin",
+   "roads": 39,
+   "buildings": 28,
+   "stops": 0
+  },
+  {
+   "i": 7,
+   "j": -8,
+   "file": "t_7_-8.bin",
+   "roads": 31,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 7,
+   "j": -7,
+   "file": "t_7_-7.bin",
+   "roads": 22,
+   "buildings": 13,
+   "stops": 1
+  },
+  {
+   "i": 7,
+   "j": -6,
+   "file": "t_7_-6.bin",
+   "roads": 13,
+   "buildings": 1,
+   "stops": 0
+  },
+  {
+   "i": 7,
+   "j": -5,
+   "file": "t_7_-5.bin",
+   "roads": 38,
+   "buildings": 2,
+   "stops": 0
+  },
+  {
+   "i": 8,
+   "j": -10,
+   "file": "t_8_-10.bin",
+   "roads": 89,
+   "buildings": 119,
+   "stops": 2
+  },
+  {
+   "i": 8,
+   "j": -9,
+   "file": "t_8_-9.bin",
+   "roads": 35,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 8,
+   "j": -8,
+   "file": "t_8_-8.bin",
+   "roads": 26,
+   "buildings": 1,
+   "stops": 0
+  },
+  {
+   "i": 8,
+   "j": -7,
+   "file": "t_8_-7.bin",
+   "roads": 14,
+   "buildings": 0,
+   "stops": 1
+  },
+  {
+   "i": 8,
+   "j": -6,
+   "file": "t_8_-6.bin",
+   "roads": 5,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 8,
+   "j": -5,
+   "file": "t_8_-5.bin",
+   "roads": 10,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 9,
+   "j": -10,
+   "file": "t_9_-10.bin",
+   "roads": 82,
+   "buildings": 180,
+   "stops": 4
+  },
+  {
+   "i": 9,
+   "j": -9,
+   "file": "t_9_-9.bin",
+   "roads": 31,
+   "buildings": 44,
+   "stops": 3
+  },
+  {
+   "i": 9,
+   "j": -8,
+   "file": "t_9_-8.bin",
+   "roads": 35,
+   "buildings": 7,
+   "stops": 0
+  },
+  {
+   "i": 9,
+   "j": -7,
+   "file": "t_9_-7.bin",
+   "roads": 12,
+   "buildings": 1,
+   "stops": 0
+  },
+  {
+   "i": 9,
+   "j": -6,
+   "file": "t_9_-6.bin",
+   "roads": 3,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 10,
+   "j": -11,
+   "file": "t_10_-11.bin",
+   "roads": 34,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 10,
+   "j": -10,
+   "file": "t_10_-10.bin",
+   "roads": 18,
+   "buildings": 50,
+   "stops": 0
+  },
+  {
+   "i": 10,
+   "j": -9,
+   "file": "t_10_-9.bin",
+   "roads": 29,
+   "buildings": 66,
+   "stops": 1
+  },
+  {
+   "i": 10,
+   "j": -8,
+   "file": "t_10_-8.bin",
+   "roads": 11,
+   "buildings": 2,
+   "stops": 0
+  },
+  {
+   "i": 10,
+   "j": -7,
+   "file": "t_10_-7.bin",
+   "roads": 17,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 10,
+   "j": -6,
+   "file": "t_10_-6.bin",
+   "roads": 17,
+   "buildings": 1,
+   "stops": 0
+  },
+  {
+   "i": 11,
+   "j": -11,
+   "file": "t_11_-11.bin",
+   "roads": 28,
+   "buildings": 3,
+   "stops": 0
+  },
+  {
+   "i": 11,
+   "j": -10,
+   "file": "t_11_-10.bin",
+   "roads": 0,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 11,
+   "j": -9,
+   "file": "t_11_-9.bin",
+   "roads": 13,
+   "buildings": 4,
+   "stops": 0
+  },
+  {
+   "i": 11,
+   "j": -8,
+   "file": "t_11_-8.bin",
+   "roads": 18,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 11,
+   "j": -7,
+   "file": "t_11_-7.bin",
+   "roads": 17,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 12,
+   "j": -12,
+   "file": "t_12_-12.bin",
+   "roads": 45,
+   "buildings": 61,
+   "stops": 4
+  },
+  {
+   "i": 12,
+   "j": -11,
+   "file": "t_12_-11.bin",
+   "roads": 8,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 12,
+   "j": -10,
+   "file": "t_12_-10.bin",
+   "roads": 2,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 12,
+   "j": -9,
+   "file": "t_12_-9.bin",
+   "roads": 9,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 12,
+   "j": -8,
+   "file": "t_12_-8.bin",
+   "roads": 42,
+   "buildings": 2,
+   "stops": 4
+  },
+  {
+   "i": 12,
+   "j": -7,
+   "file": "t_12_-7.bin",
+   "roads": 22,
+   "buildings": 0,
+   "stops": 0
+  },
+  {
+   "i": 13,
+   "j": -13,
+   "file": "t_13_-13.bin",
+   "roads": 27,
+   "buildings": 73,
+   "stops": 2
+  },
+  {
+   "i": 13,
+   "j": -12,
+   "file": "t_13_-12.bin",
+   "roads": 31,
+   "buildings": 68,
+   "stops": 0
+  },
+  {
+   "i": 13,
+   "j": -11,
+   "file": "t_13_-11.bin",
+   "roads": 32,
+   "buildings": 12,
+   "stops": 2
+  },
+  {
+   "i": 13,
+   "j": -10,
+   "file": "t_13_-10.bin",
+   "roads": 18,
+   "buildings": 2,
+   "stops": 2
+  },
+  {
+   "i": 13,
+   "j": -9,
+   "file": "t_13_-9.bin",
+   "roads": 63,
+   "buildings": 1,
+   "stops": 2
+  },
+  {
+   "i": 13,
+   "j": -8,
+   "file": "t_13_-8.bin",
+   "roads": 38,
+   "buildings": 10,
+   "stops": 2
+  },
+  {
+   "i": 14,
+   "j": -13,
+   "file": "t_14_-13.bin",
+   "roads": 40,
+   "buildings": 54,
+   "stops": 6
+  },
+  {
+   "i": 14,
+   "j": -12,
+   "file": "t_14_-12.bin",
+   "roads": 13,
+   "buildings": 5,
+   "stops": 0
+  },
+  {
+   "i": 14,
+   "j": -11,
+   "file": "t_14_-11.bin",
+   "roads": 56,
+   "buildings": 10,
+   "stops": 0
+  },
+  {
+   "i": 14,
+   "j": -10,
+   "file": "t_14_-10.bin",
+   "roads": 95,
+   "buildings": 90,
+   "stops": 2
+  },
+  {
+   "i": 14,
+   "j": -9,
+   "file": "t_14_-9.bin",
+   "roads": 56,
+   "buildings": 24,
+   "stops": 0
+  },
+  {
+   "i": 14,
+   "j": -8,
+   "file": "t_14_-8.bin",
+   "roads": 54,
+   "buildings": 10,
+   "stops": 2
+  },
+  {
+   "i": 15,
+   "j": -14,
+   "file": "t_15_-14.bin",
+   "roads": 92,
+   "buildings": 53,
+   "stops": 2
+  },
+  {
+   "i": 15,
+   "j": -13,
+   "file": "t_15_-13.bin",
+   "roads": 71,
+   "buildings": 130,
+   "stops": 6
+  },
+  {
+   "i": 15,
+   "j": -12,
+   "file": "t_15_-12.bin",
+   "roads": 60,
+   "buildings": 36,
+   "stops": 2
+  },
+  {
+   "i": 15,
+   "j": -11,
+   "file": "t_15_-11.bin",
+   "roads": 87,
+   "buildings": 74,
+   "stops": 1
+  },
+  {
+   "i": 15,
+   "j": -10,
+   "file": "t_15_-10.bin",
+   "roads": 77,
+   "buildings": 83,
+   "stops": 2
+  },
+  {
+   "i": 15,
+   "j": -9,
+   "file": "t_15_-9.bin",
+   "roads": 14,
+   "buildings": 3,
+   "stops": 0
+  },
+  {
+   "i": 16,
+   "j": -14,
+   "file": "t_16_-14.bin",
+   "roads": 104,
+   "buildings": 167,
+   "stops": 4
+  },
+  {
+   "i": 16,
+   "j": -13,
+   "file": "t_16_-13.bin",
+   "roads": 71,
+   "buildings": 150,
+   "stops": 0
+  },
+  {
+   "i": 16,
+   "j": -12,
+   "file": "t_16_-12.bin",
+   "roads": 205,
+   "buildings": 83,
+   "stops": 13
+  },
+  {
+   "i": 16,
+   "j": -11,
+   "file": "t_16_-11.bin",
+   "roads": 104,
+   "buildings": 99,
+   "stops": 2
+  },
+  {
+   "i": 16,
+   "j": -10,
+   "file": "t_16_-10.bin",
+   "roads": 95,
+   "buildings": 142,
+   "stops": 2
+  },
+  {
+   "i": 17,
+   "j": -14,
+   "file": "t_17_-14.bin",
+   "roads": 86,
+   "buildings": 201,
+   "stops": 4
+  },
+  {
+   "i": 17,
+   "j": -13,
+   "file": "t_17_-13.bin",
+   "roads": 45,
+   "buildings": 97,
+   "stops": 0
+  },
+  {
+   "i": 17,
+   "j": -12,
+   "file": "t_17_-12.bin",
+   "roads": 163,
+   "buildings": 77,
+   "stops": 5
+  },
+  {
+   "i": 17,
+   "j": -11,
+   "file": "t_17_-11.bin",
+   "roads": 87,
+   "buildings": 87,
+   "stops": 0
+  },
+  {
+   "i": 17,
+   "j": -10,
+   "file": "t_17_-10.bin",
+   "roads": 43,
+   "buildings": 87,
+   "stops": 0
+  },
+  {
+   "i": 18,
+   "j": -14,
+   "file": "t_18_-14.bin",
+   "roads": 65,
+   "buildings": 132,
+   "stops": 0
+  },
+  {
+   "i": 18,
+   "j": -13,
+   "file": "t_18_-13.bin",
+   "roads": 116,
+   "buildings": 102,
+   "stops": 5
+  },
+  {
+   "i": 18,
+   "j": -12,
+   "file": "t_18_-12.bin",
+   "roads": 52,
+   "buildings": 134,
+   "stops": 1
+  },
+  {
+   "i": 18,
+   "j": -11,
+   "file": "t_18_-11.bin",
+   "roads": 56,
+   "buildings": 54,
+   "stops": 1
+  },
+  {
+   "i": 19,
+   "j": -14,
+   "file": "t_19_-14.bin",
+   "roads": 77,
+   "buildings": 114,
+   "stops": 2
+  },
+  {
+   "i": 19,
+   "j": -13,
+   "file": "t_19_-13.bin",
+   "roads": 99,
+   "buildings": 192,
+   "stops": 3
+  },
+  {
+   "i": 19,
+   "j": -12,
+   "file": "t_19_-12.bin",
+   "roads": 64,
+   "buildings": 221,
+   "stops": 1
+  },
+  {
+   "i": 19,
+   "j": -11,
+   "file": "t_19_-11.bin",
+   "roads": 22,
+   "buildings": 70,
    "stops": 0
   }
  ],

@@ -10,6 +10,9 @@ public class GbgWorld : MonoBehaviour {
     public float loadRadius = 900, unloadRadius = 1300;
 
     public static GbgWorld I;
+    Traffic traffic;
+    public IEnumerable<TileBuilder.Lane> Lanes() { foreach (var r in loaded.Values) foreach (var l in r.lanes) yield return l; }
+    public bool IsLoaded(Vector3 p) => loaded.ContainsKey(TileAt(p));
     public Walker player;
     GbgIndex index; readonly Dictionary<(int, int), GbgIndex.Entry> entries = new();
     readonly Dictionary<(int, int), TileBuilder.Result> loaded = new();
@@ -22,6 +25,7 @@ public class GbgWorld : MonoBehaviour {
         ("Brunnsparken", 57.70700, 11.96830, 160), ("Kungsportsplatsen", 57.70420, 11.96970, 200), ("Domkyrkan", 57.70395, 11.96230, 90),
         ("Järntorget", 57.69975, 11.95320, 250), ("Haga Nygata", 57.69845, 11.95790, 270), ("Lilla Bommen", 57.71120, 11.96590, 320),
         ("Lindholmspiren", 57.70590, 11.93820, 120), ("Götaplatsen", 57.69760, 11.97910, 340),
+        ("Korsvägen", 57.69690, 11.98620, 120), ("Mölnlycke", 57.65890, 12.11650, 0),
     };
 
     void Awake() { I = this; }
@@ -39,6 +43,7 @@ public class GbgWorld : MonoBehaviour {
         player = pg.AddComponent<Walker>(); player.cam = cam; player.frozen = true;
         cam.transform.SetParent(pg.transform, false); cam.transform.localPosition = new Vector3(0, 1.64f, 0); cam.transform.localRotation = Quaternion.identity;
 
+        gameObject.AddComponent<Transit>(); traffic = gameObject.AddComponent<Traffic>();
         var spawn = Places[0]; var p = Geo.World(spawn.lat, spawn.lon);
         yield return EnsureLoaded(p, 1);
         Ready = true;
@@ -66,6 +71,8 @@ public class GbgWorld : MonoBehaviour {
     IEnumerator GoToRoutine(Vector3 p, float face) {
         player.frozen = true;
         yield return EnsureLoaded(p, 1);
+        // the terrain collider can take a frame or two to be ready after a tile is built
+        for (int k = 0; k < 30 && !Physics.Raycast(p + Vector3.up * 400, Vector3.down, 800); k++) yield return null;
         player.Teleport(FindGround(p), face);
         player.frozen = false;
     }
@@ -75,10 +82,10 @@ public class GbgWorld : MonoBehaviour {
         for (int ring = 0; ring < 12; ring++)
             for (int k = 0; k < Mathf.Max(1, ring * 6); k++) {
                 float a = k * Mathf.PI * 2 / Mathf.Max(1, ring * 6); var q = p + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * ring * 3;
-                if (Physics.Raycast(q + Vector3.up * 300, Vector3.down, out var hit, 600) && hit.collider.name is "terrain" or "bridges" && hit.point.y > -1)
+                if (Physics.Raycast(q + Vector3.up * 300, Vector3.down, out var hit, 600) && hit.collider.name is "terrain" or "bridges" && hit.point.y > Ground.At(q.x, q.z) - 1.5f)
                     return hit.point + Vector3.up * .1f;
             }
-        return p + Vector3.up * 2;
+        return new Vector3(p.x, Ground.At(p.x, p.z) + 2, p.z);
     }
 
     static (int, int) TileAt(Vector3 p) => (Mathf.FloorToInt(p.x / TileBuilder.T), Mathf.FloorToInt(p.z / TileBuilder.T));
@@ -98,7 +105,7 @@ public class GbgWorld : MonoBehaviour {
         var res = new TileBuilder.Result();
         yield return TileBuilder.Build(t, transform, res);
         loaded[key] = res; building.Remove(key);
-        Neighbours();
+        Neighbours(); if (traffic) traffic.MarkDirty();
     }
 
     void Neighbours() {
@@ -121,8 +128,8 @@ public class GbgWorld : MonoBehaviour {
             if (best.HasValue) { yield return LoadTile(best.Value); continue; }
             var drop = new List<(int, int)>();
             foreach (var kv in loaded) if (DistToTile(c, kv.Key) > unloadRadius) drop.Add(kv.Key);
-            foreach (var key in drop) { Destroy(loaded[key].go); loaded.Remove(key); }
-            if (drop.Count > 0) { Neighbours(); Resources.UnloadUnusedAssets(); }
+            foreach (var key in drop) { Destroy(loaded[key].go); loaded.Remove(key); Ground.Remove(key.Item1, key.Item2); }
+            if (drop.Count > 0) { Neighbours(); Resources.UnloadUnusedAssets(); if (traffic) traffic.MarkDirty(); }
             yield return wait;
         }
     }
@@ -138,7 +145,7 @@ public class GbgWorld : MonoBehaviour {
     void Update() {
         frames++; fpsT += Time.unscaledDeltaTime; if (fpsT > .5f) { fps = frames / fpsT; frames = 0; fpsT = 0; }
         var kb = Keyboard.current;
-        if (Ready && kb != null) for (int k = 0; k < Places.Length; k++) if (kb[(Key)((int)Key.Digit1 + k)].wasPressedThisFrame) GoTo(k);
+        if (Ready && kb != null) for (int k = 0; k < Places.Length && k < 10; k++) if (kb[k == 9 ? Key.Digit0 : (Key)((int)Key.Digit1 + k)].wasPressedThisFrame) GoTo(k);
         if (Time.time > streetAt && player) {
             streetAt = Time.time + .3f; var pp = player.transform.position; var c = new Vector2(pp.x, pp.z); float best = 30; string s = "";
             foreach (var r in loaded.Values) foreach (var (a, b, n) in r.named) { float d = Geo.SegDist(c, a, b); if (d < best) { best = d; s = n; } }
@@ -146,6 +153,7 @@ public class GbgWorld : MonoBehaviour {
         }
     }
 
+    static string ClockText() { int t = Transit.I != null ? (int)(Transit.I.clock % 86400) : 0; return $"{t / 3600:00}:{t / 60 % 60:00}"; }
     GUIStyle big, small;
     void OnGUI() {
         if (big == null) {
@@ -156,9 +164,12 @@ public class GbgWorld : MonoBehaviour {
         if (!Ready) { Shadowed(new Rect(30, 30, 900, 40), "Building Göteborg…", big); return; }
         var p = player.transform.position;
         Shadowed(new Rect(24, 18, 900, 40), string.IsNullOrEmpty(street) ? "Göteborg" : street, big);
-        Shadowed(new Rect(26, 56, 900, 22), $"x {p.x:0} z {p.z:0}   tile {Mathf.FloorToInt(p.x / 512)},{Mathf.FloorToInt(p.z / 512)}   tiles {loaded.Count}{(Busy ? " (loading)" : "")}   {fps:0} fps{(player.Flying ? "   FLYING" : "")}", small);
-        var help = "WASD move · Shift run · Space jump · V fly · click to look, Esc frees the mouse · ";
-        for (int k = 0; k < Places.Length; k++) help += $"{k + 1} {Places[k].name}  ";
+        Shadowed(new Rect(26, 56, 900, 22), $"x {p.x:0} z {p.z:0}   tile {Mathf.FloorToInt(p.x / 512)},{Mathf.FloorToInt(p.z / 512)}   tiles {loaded.Count}{(Busy ? " (loading)" : "")}   {fps:0} fps{(player.Flying ? "   FLYING" : "")}   cars {(traffic ? traffic.Count : 0)}   {ClockText()}", small);
+        var tr = Transit.I;
+        if (tr != null && tr.RideInfo != "") Shadowed(new Rect(26, 84, 1200, 30), tr.RideInfo, small);
+        if (tr != null && tr.Hint != "") Shadowed(new Rect(Screen.width * .5f - 250, Screen.height * .62f, 500, 30), tr.Hint, big);
+        var help = "WASD move · Shift run · Space jump · V fly · E board/leave tram or bus · click to look · ";
+        for (int k = 0; k < Places.Length; k++) help += $"{(k + 1) % 10} {Places[k].name}  ";
         Shadowed(new Rect(26, Screen.height - 30, Screen.width - 420, 24), help, small);
         Shadowed(new Rect(Screen.width - 390, Screen.height - 30, 380, 24), "Kartdata © OpenStreetMap-bidragsgivare, ODbL", small);
     }

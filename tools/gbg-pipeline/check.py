@@ -57,6 +57,37 @@ def main():
     check(nb > 2000, f"{nb} buildings")
     nbus = sum(1 for s in stops if G.STOP_KINDS[s["kind"]] == "bus")
     check(nbus > 50, f"{nbus} bus stops")
+    # elevation: the hills around Skansen Kronan and Masthugget rise well above the river
+    def height_at(x, z):
+        i, j = math.floor(x / idx["tile"]), math.floor(z / idx["tile"])
+        t = next((t for t in tiles if (t.i, t.j) == (i, j)), None)
+        if not t:
+            return None
+        a = round((x - i * idx["tile"]) / idx["tile"] * (G.HN - 1))
+        b = round((z - j * idx["tile"]) / idx["tile"] * (G.HN - 1))
+        return t.heights[b * G.HN + a]
+    hs = [h for t in tiles for h in t.heights]
+    check(max(hs) > 40, f"highest point {max(hs):.0f} m (expect > 40 m)")
+    from tile import xz
+    for place, lat, lon, top in (("Gustaf Adolfs torg (by the canal)", 57.7068, 11.9668, 4),
+                                 ("Kungsportsplatsen (by Vallgraven)", 57.7042, 11.9697, 5)):
+        h = height_at(*xz(lat, lon))
+        check(h is not None and 0 <= h < top, f"{place} at {h if h is None else round(h, 1)} m (expect < {top} m)")
+    # canals: water areas must cover Stora Hamnkanalen and Vallgraven (they were lost once by the clip)
+    def in_ring(r, p):
+        c = False
+        for k in range(len(r)):
+            (x0, z0), (x1, z1) = r[k - 1], r[k]
+            if (z0 > p[1]) != (z1 > p[1]) and p[0] < x0 + (p[1] - z0) * (x1 - x0) / (z1 - z0):
+                c = not c
+        return c
+    for canal, lat, lon in (("Stora Hamnkanalen", 57.7065706, 11.9672161), ("Vallgraven", 57.7051628, 11.9727443)):
+        p = xz(lat, lon)
+        t = next((t for t in tiles if (t.i, t.j) == (math.floor(p[0] / idx["tile"]), math.floor(p[1] / idx["tile"]))), None)
+        check(t and any(G.AREA_KINDS[a["kind"]] == "water" and in_ring(a["rings"][0], p) for a in t.areas), f"{canal} is water")
+    # the route 40 corridor reaches Moelnlycke
+    p = xz(57.6589, 12.1165)
+    check(any((t.i, t.j) == (math.floor(p[0] / idx["tile"]), math.floor(p[1] / idx["tile"])) for t in tiles), "Mölnlycke centre is tiled")
     sys.exit(0 if ok else 1)
 
 

@@ -13,7 +13,13 @@ The city is generated at runtime from binary tiles. The pipeline in `tools/gbg-p
   - Buildings use style rules: stenstaden blocks, landshövdingehus, villas, modern offices, industry and churches. Windows are lit rooms with frames, and roofs are pitched or flat.
   - Street name signs stand at junctions, and stops have name plates.
   - Tiles stream around the player.
-- **Next, milestone 2:** trams running to the Västtrafik timetable. This needs a Trafiklab API key.
+- **Elevation:** terrain, roads, buildings and signs follow the ground (Terrain Tiles on AWS, about 10–30 m detail). Land near the canals and the river is held down to quay height.
+- **Area:** the centre, Korsvägen, and the route 40 corridor past Delsjön to Mölnlycke (149 tiles).
+- **Vehicles:**
+  - Trams and buses run every OSM tram and bus line in the area, to a synthetic timetable: every 10 min for trams and 15 min for buses, with stops and dwell times.
+  - Press E at a stop to board, and E again at a stop to get off.
+  - Cars drive the road graph around you.
+- **Next:** the real Västtrafik timetable (GTFS, needs a Trafiklab API key) and a far view of tiles beyond the load radius.
 
 ## Run
 1. Open the project. Run **Gbg > Build Materials**, then **Gbg > Setup Scene**. Both only need to run once, or again after material changes.
@@ -27,7 +33,8 @@ The city is generated at runtime from binary tiles. The pipeline in `tools/gbg-p
 | Space | Jump |
 | Mouse | Look (click to capture the mouse, Esc to free it) |
 | V | Toggle flying (Space up, Ctrl down) |
-| 1–8 | Jump to a landmark |
+| E | Board or leave a tram or bus at a stop |
+| 1–9, 0 | Jump to a landmark (0 is Mölnlycke) |
 
 ## Layout
 | Path | What |
@@ -35,8 +42,12 @@ The city is generated at runtime from binary tiles. The pipeline in `tools/gbg-p
 | `Assets/Scripts/GbgWorld.cs` | Boot, lighting, tile streaming, HUD |
 | `Assets/Scripts/TileBuilder.cs` | Terrain, roads, rails, buildings, signs for one tile |
 | `Assets/Scripts/GbgTile.cs` | Tile reader (mirrors `tools/gbg-pipeline/gbgtile.py`) |
+| `Assets/Scripts/Ground.cs` | Ground height from the loaded tiles |
+| `Assets/Scripts/Transit.cs` | Trams and buses on OSM routes, boarding and riding |
+| `Assets/Scripts/Traffic.cs` | Cars on the road graph |
+| `Assets/Scripts/VehicleMeshes.cs` | Generated tram, bus and car bodies |
 | `Assets/Scripts/Geo.cs` | SWEREF 99 TM projection, triangulation, raster fill |
 | `Assets/Editor/GbgSetup.cs` | Materials, terrain layers, scene, player build |
 | `tools/gbg-pipeline/` | Python data pipeline (see its README) |
 
-Ground is flat (y = 0) until the Lantmäteriet elevation model is added. `TileBuilder.Ground()` is the single place where that changes.
+Heights come from each tile's 65 × 65 grid (8 m spacing), read through `Ground.At(x, z)`.

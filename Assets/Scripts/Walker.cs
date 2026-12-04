@@ -42,6 +42,7 @@ public class Walker : MonoBehaviour {
         var v = (transform.forward * mv.y + transform.right * mv.x) * (fast ? run : walk);
         if (cc.isGrounded) { vy = -1; if (Controls.Down(Act.Jump)) vy = 4.2f; } else vy -= 9.81f * Time.deltaTime;
         v.y = vy; cc.Move(v * Time.deltaTime);
-        if (transform.position.y < -20) Teleport(transform.position + Vector3.up * 40, yaw); // fell out of the world: drop back in
+        var here = transform.position; float g = Ground.At(here.x, here.z);
+        if (here.y < g - 6) Teleport(GbgWorld.FindGround(here), yaw); // fell through the world: put back on the ground
     }
 }
