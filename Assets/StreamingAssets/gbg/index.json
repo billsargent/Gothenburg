@@ -174,7 +174,7 @@
    "j": -2,
    "file": "t_-2_-2.bin",
    "roads": 515,
-   "buildings": 266,
+   "buildings": 267,
    "stops": 8
   },
   {
@@ -230,7 +230,7 @@
    "j": -1,
    "file": "t_-1_-1.bin",
    "roads": 407,
-   "buildings": 217,
+   "buildings": 218,
    "stops": 12
   },
   {
@@ -278,7 +278,7 @@
    "j": -2,
    "file": "t_0_-2.bin",
    "roads": 500,
-   "buildings": 164,
+   "buildings": 165,
    "stops": 13
   },
   {
@@ -286,7 +286,7 @@
    "j": -1,
    "file": "t_0_-1.bin",
    "roads": 381,
-   "buildings": 123,
+   "buildings": 128,
    "stops": 10
   },
   {
@@ -334,7 +334,7 @@
    "j": -3,
    "file": "t_1_-3.bin",
    "roads": 290,
-   "buildings": 127,
+   "buildings": 130,
    "stops": 3
   },
   {
@@ -358,7 +358,7 @@
    "j": 0,
    "file": "t_1_0.bin",
    "roads": 189,
-   "buildings": 49,
+   "buildings": 50,
    "stops": 2
   },
   {
@@ -1046,7 +1046,7 @@
    "j": -11,
    "file": "t_15_-11.bin",
    "roads": 87,
-   "buildings": 74,
+   "buildings": 75,
    "stops": 1
   },
   {

@@ -127,7 +127,7 @@ def city_sample(a, tr, x, z):
             + a[r0 + 1, c0] * (1 - fc) * fr + a[r0 + 1, c0 + 1] * fc * fr)
 
 
-def bridge_ends(tiles, out, water, gx, gz, step, under_clear=4.7):
+def bridge_ends(tiles, out, water, gx, gz, step, line_h=None, under_clear=4.7):
     """Deck heights at the ends of every bridge piece, stored with the piece (tile format v4).
 
     OSM splits bridges into pieces, often right above whatever they cross. Each piece taking the ground at its
@@ -181,7 +181,10 @@ def bridge_ends(tiles, out, water, gx, gz, step, under_clear=4.7):
         adj[k1].append((k0, ln))
         where[k0], where[k1] = r["pts"][0], r["pts"][-1]
     abut = {k for k in adj if k in ground or len(adj[k]) == 1}
-    height = {k: land(*where[k]) for k in abut}
+    # an abutment takes the height the road or track was laid at there (its profile runs on across the bridge with
+    # the grade limit, so the two ends of a short bridge agree); the ground, where no line was laid
+    line_h = line_h or {}
+    height = {k: line_h.get(k, land(*where[k])) for k in abut}
     # inverse graph distance from every abutment, within each bridge
     acc = defaultdict(lambda: [0.0, 0.0])
     near = {}  # distance along the bridge to the nearest abutment
@@ -208,6 +211,8 @@ def bridge_ends(tiles, out, water, gx, gz, step, under_clear=4.7):
             continue
         p = where[k]
         h = acc[k][0] / acc[k][1] if acc[k][1] else land(*p)
+        if k in line_h:  # the line profiles ran across the bridge with the grade limit (and over what it crosses)
+            h = max(h, line_h[k])
         i, j = int((p[0] - gx[0]) / step), int((p[1] - gz[0]) / step)
         dry = 0 <= i < nx - 1 and 0 <= j < nz - 1 and not water[j:j + 2, i:i + 2].any()
         over = any((int(p[0] // 8) + di, int(p[1] // 8) + dj) in traffic for di in (-1, 0, 1) for dj in (-1, 0, 1))
@@ -381,7 +386,7 @@ def tile_heights(tiles, tile_size, hn, water_kind):
     land = np.maximum(land, 0.3)
     print(f"city elevation model: {got} tiles with data")
     land = fill_pits(land, water, level)
-    land = burn_lines(land, water, gx, gz, step, tiles)
+    land, line_h = burn_lines(land, water, gx, gz, step, tiles)
     out = np.where(water, level, land)
     # under the long bridges (Hisingsbron, Götaälvbron, Älvsborgsbron, the motorway viaducts) the coarse model
     # holds the deck, which is the best height there is for the bridge to follow; the canal bridges are short
@@ -394,7 +399,7 @@ def tile_heights(tiles, tile_size, hn, water_kind):
             continue
         a0, b0 = (i - i0) * (hn - 1), (j - j0) * (hn - 1)
         t.heights = [float(v) for v in out[b0:b0 + hn, a0:a0 + hn].ravel()]
-    bridge_ends(tiles, out, water, gx, gz, step)
+    bridge_ends(tiles, out, water, gx, gz, step, line_h)
 
 
 # grade limits by kind: roads and tracks are built with cuttings and embankments, so the ground under them is
@@ -412,16 +417,16 @@ def chain_lines(lines):
     from collections import defaultdict
     key = lambda p: (round(p[0] * 2), round(p[1] * 2))
     ends = defaultdict(list)  # (grade, rank, end key) -> [(line index, 0 start / 1 end)]
-    for n, (g, r, half, pts) in enumerate(lines):
+    for n, (g, r, half, pts, br) in enumerate(lines):
         ends[(g, r, key(pts[0]))].append((n, 0))
         ends[(g, r, key(pts[-1]))].append((n, 1))
     used = [False] * len(lines)
     out = []
-    for n, (g, r, half, pts) in enumerate(lines):
+    for n, (g, r, half, pts, br) in enumerate(lines):
         if used[n]:
             continue
         used[n] = True
-        chain = list(pts)
+        chain, flags = list(pts), list(br)
         for direction in (1, 0):  # grow from the end, then from the start
             while True:
                 tip = chain[-1] if direction else chain[0]
@@ -430,12 +435,14 @@ def chain_lines(lines):
                     break
                 m, e = cand[0]
                 used[m] = True
-                seg = list(lines[m][3])
+                seg, sf = list(lines[m][3]), list(lines[m][4])
                 if direction:
                     chain += (seg if e == 0 else seg[::-1])[1:]
+                    flags += sf if e == 0 else sf[::-1]
                 else:
                     chain = (seg[::-1] if e == 0 else seg)[:-1] + chain
-        out.append((g, r, half, chain))
+                    flags = (sf[::-1] if e == 0 else sf) + flags
+        out.append((g, r, half, chain, flags))
     print(f"  {len(lines)} pieces chained into {len(out)} lines")
     return out
 
@@ -457,12 +464,12 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
             continue
         for r in t.roads:
             k = G.ROAD_KINDS[r["kind"]]
-            if k in ROAD_GRADE and not r["flags"] & (G.F_TUNNEL | G.F_BRIDGE):
-                lines.append((ROAD_GRADE[k], RANK[k], r["width"] * .5, r["pts"]))
+            if k in ROAD_GRADE and not r["flags"] & G.F_TUNNEL:
+                lines.append((ROAD_GRADE[k], RANK[k], r["width"] * .5, r["pts"], [bool(r["flags"] & G.F_BRIDGE)] * (len(r["pts"]) - 1)))
         for r in t.rails:
             k = G.RAIL_KINDS[r["kind"]]
-            if k in RAIL_GRADE and not r["flags"] & (G.F_TUNNEL | G.F_BRIDGE):
-                lines.append((RAIL_GRADE[k], RANK.get(k, 4), 2.0, r["pts"]))
+            if k in RAIL_GRADE and not r["flags"] & G.F_TUNNEL:
+                lines.append((RAIL_GRADE[k], RANK.get(k, 4), 2.0, r["pts"], [bool(r["flags"] & G.F_BRIDGE)] * (len(r["pts"]) - 1)))
 
     lines = chain_lines(lines)
     portal = set()  # tunnel ends: the line running into one is in a cutting, under whatever crosses above the portal
@@ -486,16 +493,20 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
 
     # points every 4 m along each line; original vertices are kept, so lines that share a junction share a point
     dense, ends = [], []
-    for grade, rank, half, pts in lines:
-        P = [pts[0]]
-        for p, q in zip(pts, pts[1:]):
+    spans = []  # per line: True for points on a bridge (between its ends), where the ground below means nothing
+    for grade, rank, half, pts, br in lines:
+        P, sb = [pts[0]], []
+        for (p, q), b in zip(zip(pts, pts[1:]), br):
             n = max(1, math.ceil(math.dist(p, q) / 4))
             P += [(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n) for k in range(1, n + 1)]
+            sb += [b] * n
         P = np.array(P, np.float32)
         if len(P) >= 3:
             dense.append((grade, rank, half, P, np.hypot(*np.diff(P, axis=0).T)))
             arc = np.concatenate([[0], np.cumsum(dense[-1][4])])
             ends.append((arc, (round(pts[0][0] * 2), round(pts[0][1] * 2)) in portal, (round(pts[-1][0] * 2), round(pts[-1][1] * 2)) in portal))
+            sb = np.array(sb, bool)
+            spans.append(np.concatenate([[sb[0]], sb[:-1] & sb[1:], [sb[-1]]]) if len(sb) > 1 else np.array([False, False]))
     # junction nodes: points shared by two or more lines
     from collections import defaultdict
     at = defaultdict(list)
@@ -546,6 +557,25 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
                     h[k] = min(max(h[k], h[k + 1] - g[k]), h[k + 1] + g[k])
         return h
 
+    # bridge points over another road or track (crossing it, not running alongside): the deck needs headroom over
+    # what runs underneath, so the profile is lifted there and the grade limit ramps the approaches up to it
+    under = defaultdict(list)
+    for n, (grade, rank, half, P, ds) in enumerate(dense):
+        for k in np.flatnonzero(~spans[n]):
+            under[(int(P[k, 0] // 8), int(P[k, 1] // 8))].append((n, k))
+    over = []
+    for n, (grade, rank, half, P, ds) in enumerate(dense):
+        o = np.zeros(len(P), bool)
+        for k in np.flatnonzero(spans[n]):
+            i, j = int(P[k, 0] // 8), int(P[k, 1] // 8)
+            wi, wj = int((P[k, 0] - x0) / step), int((P[k, 1] - z0) / step)
+            if not (0 <= wi < nx - 1 and 0 <= wj < nz - 1) or water[wj:wj + 2, wi:wi + 2].any():
+                continue
+            o[k] = any(m != n and abs(float(dirs[n][k] @ dirs[m][q])) < .85
+                       for di in (-1, 0, 1) for dj in (-1, 0, 1) for m, q in under.get((i + di, j + dj), ()))
+        over.append(o)
+    print(f"  {sum(int(o.sum()) for o in over)} bridge points over a road or track")
+
     ker = np.array([1, 2, 3, 4, 3, 2, 1], np.float32)
     changed = 0
     for _ in range(passes):
@@ -553,15 +583,25 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
         tgt = np.zeros(land.shape, np.float32)
         wt = np.zeros(land.shape, np.float32)
         raws, base, prof = [], [], []
-        for (grade, rank, half, P, ds), (arc, pa, pb) in zip(dense, ends):
+        for (grade, rank, half, P, ds), (arc, pa, pb), sp in zip(dense, ends, spans):
             raw = sample(land, P[:, 0], P[:, 1])
             v = raw.copy()
+            if sp.any():  # across a bridge: straight from one end to the other, whatever is underneath
+                gnd = np.flatnonzero(~sp)
+                if len(gnd) == 0:
+                    v = np.interp(arc, [arc[0], arc[-1]], [raw[0], raw[-1]])
+                else:
+                    v = np.interp(arc, arc[gnd], raw[gnd])
+                # but never below the ground under it: OSM often maps a bridge longer than its span, over the
+                # embankment that carries the ramp up to it
+                v = np.where(sp, np.maximum(v, raw), v)
             if pa:  # at a tunnel portal hold the height 25 m in (TileBuilder.LineHeights does the same)
                 q = min(int(np.searchsorted(arc, 25)), len(v) - 1); v[:q] = v[q]
             if pb:
                 q = max(int(np.searchsorted(arc, arc[-1] - 25)) - 1, 0); v[q + 1:] = v[q]
             v = run_filter(run_filter(v, 3, np.minimum), 3, np.maximum)  # opening: drop narrow bumps
             v = np.convolve(np.pad(v, 3, mode="edge"), ker / ker.sum(), mode="valid")
+            v = np.where(over[len(raws)], np.maximum(v, raw + 4.7), v)  # after the smoothing, which would drop it
             raws.append(raw)
             base.append(v.astype(np.float64).tolist())
             prof.append(envelope(list(base[-1]), (grade * ds).tolist(), ()))
@@ -587,9 +627,18 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
                 for k, hv in pn.items():
                     h[k] = hv
                 prof[n] = envelope(h, (dense[n][0] * dense[n][4]).tolist(), pn)
-        for (grade, rank, half, P, ds), (arc, pa, pb), raw, h in zip(dense, ends, raws, prof):
+        for (grade, rank, half, P, ds), (arc, pa, pb), raw, h, sp in zip(dense, ends, raws, prof, spans):
             h = np.array(h, np.float32)
             diff = np.abs(h - raw)
+            diff[sp] = 0  # a bridge leaves the ground under it alone
+            # the 25 m of ground before a bridge is its abutment: it holds against whatever the bridge passes over
+            # (a motorway in a cutting would otherwise dig away the ground the ramp runs up on)
+            boost = np.zeros(len(P), np.float32)
+            if sp.any():
+                sa = arc[sp]
+                for k in np.flatnonzero(~sp):
+                    if np.min(np.abs(sa - arc[k])) < 25:
+                        boost[k] = 20
             # leave the last 12 m before a portal to what passes over it
             if pa:
                 diff[arc < 12] = 0
@@ -609,7 +658,7 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
                 X, Z = np.meshgrid(gx[a0:a1], gz[b0:b1])
                 d = np.hypot(X - P[k, 0], Z - P[k, 1])
                 w = np.clip(1 - (d - half - 4) / (reach - half - 4), 0, 1).astype(np.float32)
-                sc = np.where(w >= .999, 10 + rank, w * rank)  # a line's own corridor beats any other line's blend zone
+                sc = np.where(w >= .999, 10 + rank + boost[k], w * rank)  # a line's own corridor beats any other line's blend zone
                 own = sc > best[b0:b1, a0:a1]
                 best[b0:b1, a0:a1] = np.where(own, sc, best[b0:b1, a0:a1])
                 tgt[b0:b1, a0:a1] = np.where(own, h[k], tgt[b0:b1, a0:a1])
@@ -618,7 +667,12 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
         changed = int((np.abs(new - land) > 1).sum())
         land = new
     print(f"roads and tracks laid in: {len(lines)} lines, {changed} cells moved over 1 m in the last pass")
-    return land
+    line_h = {}
+    for (grade, rank, half, P, ds), h in zip(dense, prof):
+        for k in range(len(P)):
+            kk = (round(float(P[k, 0]) * 2), round(float(P[k, 1]) * 2))
+            line_h[kk] = max(line_h.get(kk, -1e9), float(h[k]))
+    return land, line_h
 
 
 MAX_PIT_CELLS = 1200  # 8 m cells: about 7.7 ha

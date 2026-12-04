@@ -119,6 +119,10 @@ ROOF_ALIAS = {"gable": "gabled", "hip": "hipped", "half-hipped": "hipped", "roun
 
 def building_of(tags):
     b = tags.get("building") or (tags.get("building:part") and "part")
+    if (not b or b == "no") and tags.get("amenity") == "fountain":
+        # fountain basins (Poseidonbrunnen): Unity builds a stone rim around water
+        return dict(type="fountain", height=0.5, min_height=0.0, levels=0, roof=G.ROOF_KINDS.index("flat"), year=0,
+                    street=None, housenumber=None, name=tags.get("name"))
     if not b or b == "no":
         return None
     if tags.get("shop") == "mall":
@@ -327,6 +331,9 @@ def main():
             if not loc.valid() or not near(loc.lat, loc.lon):
                 continue
             q = poi_of(tags)
+            if not q and tags.get("tourism") == "artwork" and tags.get("artwork_type") in ("statue", "sculpture", "bust"):
+                # statues stand on their own: Unity builds a bronze figure on a plinth, not a shop door
+                q = dict(kind="artwork=" + tags["artwork_type"], name=tags.get("name") or "", level=0)
             if q:
                 x, z = xz(loc.lat, loc.lon)
                 t = T(tile_of(x, z))

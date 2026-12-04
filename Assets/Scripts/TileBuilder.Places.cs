@@ -136,7 +136,7 @@ public static partial class TileBuilder {
     static void Businesses(MeshBuf b, GbgTile t, Result res, HashSet<GbgTile.Poi> placed) {
         var bs = new List<(Vector2[] ring, Rect box)>();
         foreach (var bd in t.buildings) {
-            if (bd.type is "part" or "roof" or "carport" or "bridge" or "construction" or "garage" or "garages" or "shed" || bd.minHeight > 0 || bd.rings.Count == 0 || bd.rings[0].Length < 3) continue;
+            if (bd.type is "part" or "roof" or "carport" or "bridge" or "construction" or "garage" or "garages" or "shed" or "shelter" or "fountain" || bd.minHeight > 0 || bd.rings.Count == 0 || bd.rings[0].Length < 3) continue;
             var r = Geo.Oriented(bd.rings[0], true); float x0 = float.MaxValue, z0 = float.MaxValue, x1 = float.MinValue, z1 = float.MinValue;
             foreach (var p in r) { x0 = Mathf.Min(x0, p.x); z0 = Mathf.Min(z0, p.y); x1 = Mathf.Max(x1, p.x); z1 = Mathf.Max(z1, p.y); }
             bs.Add((r, Rect.MinMaxRect(x0, z0, x1, z1)));
@@ -144,7 +144,7 @@ public static partial class TileBuilder {
         bool InAny(Vector2 p) { foreach (var (r, box) in bs) if (box.Contains(p) && Geo.Inside(r, p)) return true; return false; }
         var doors = new List<Vector2>(); var cand = new List<(float d, Vector2 p, Vector2 n, Vector2 a, Vector2 c)>();
         foreach (var q in t.pois) {
-            if (placed.Contains(q) || q.name == null) continue;
+            if (placed.Contains(q) || q.name == null || q.kind.StartsWith("artwork=")) continue;
             cand.Clear();
             foreach (var (r, box) in bs) {
                 if (q.p.x < box.xMin - 25 || q.p.x > box.xMax + 25 || q.p.y < box.yMin - 25 || q.p.y > box.yMax + 25) continue;

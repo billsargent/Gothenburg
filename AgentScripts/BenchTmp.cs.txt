@@ -21,11 +21,9 @@ public class BenchTmp : MonoBehaviour {
         yield return new WaitForSeconds(6); yield return Shot("title2");
         TitleScreen.I.Begin(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
         yield return Shot("start_brunnsparken");
-        yield return Ride(w, tr, v => v.mode == "tram", 1, 20, "tram");
-        yield return View(w, "shelter_jarntorget", -985, -785, 0, 2.2f, 8);
-        yield return View(w, "shelter_jarntorget2", -955, -735, 230, 1.7f, 4);
-        yield return View(w, "shelter_brunnsparken", -60, -10, 350, 2.2f, 6);
-        yield return View(w, "korsvagen", 950, -1200, 120, 3, 4);
+        yield return View(w, "gotaplatsen", 565, -1085, 146, 1.7f, -6);
+        yield return View(w, "stadsteatern", 575, -1095, 95, 1.7f, -12);
+        yield return View(w, "gotaplatsen_high", 520, -1030, 146, 28, 18);
         TitleScreen.I.Show(); yield return new WaitForSeconds(4); yield return Shot("pause_menu"); TitleScreen.I.Begin(-1); yield return new WaitForSeconds(1);
         log.WriteLine("done"); log.Close();
         Application.Quit();
