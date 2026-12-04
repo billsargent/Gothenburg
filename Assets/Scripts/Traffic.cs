@@ -7,11 +7,16 @@ using UnityEngine;
 public class Traffic : MonoBehaviour {
     public int target = 60; public float spawnMin = 90, spawnMax = 380, despawn = 480;
 
-    class Edge { public int from, to; public Vector3 a, b; public float len, width, speed; public Vector3 dir, right; }
-    readonly List<Edge> edges = new();
-    readonly Dictionary<int, List<Edge>> outOf = new();
-    readonly Dictionary<(int, int), Edge> byKey = new();
-    readonly Dictionary<(int, int), int> nodeId = new();
+    class Edge { public int from, to; public Vector3 a, b; public float len, width, speed; public Vector3 dir, right; public ((int, int), (int, int)) key; }
+    /// The road graph: built on a worker thread from the loaded tiles' lanes, then swapped in.
+    class Graph {
+        public readonly List<Edge> edges = new();
+        public readonly Dictionary<int, List<Edge>> outOf = new();
+        public readonly Dictionary<((int, int), (int, int)), Edge> byPos = new();
+    }
+    Graph g = new();
+    List<Edge> edges => g.edges;
+    System.Threading.Tasks.Task<Graph> pending;
 
     class Car { public Edge e; public float s, v; public Transform t; public Vector3 pos, fwd; }
     readonly List<Car> cars = new();
@@ -23,18 +28,20 @@ public class Traffic : MonoBehaviour {
         "motorway" => 25, "trunk" => 20, "primary" => 14, "secondary" => 13, "tertiary" => 11,
         "service" => 5, "living_street" => 4, _ => 9 };
 
-    void Rebuild() {
-        dirty = false; edges.Clear(); outOf.Clear(); byKey.Clear(); nodeId.Clear();
-        int Node(Vector3 p) { var k = (Mathf.RoundToInt(p.x * 2), Mathf.RoundToInt(p.z * 2)); if (!nodeId.TryGetValue(k, out var id)) nodeId[k] = id = nodeId.Count; return id; }
+    static Graph BuildGraph(List<TileBuilder.Lane> lanes) {
+        var gr = new Graph(); var nodeId = new Dictionary<(int, int), int>();
+        static (int, int) K(Vector3 p) => (Mathf.RoundToInt(p.x * 2), Mathf.RoundToInt(p.z * 2));
+        int Node(Vector3 p) { var k = K(p); if (!nodeId.TryGetValue(k, out var id)) nodeId[k] = id = nodeId.Count; return id; }
         void Add(int f, int t, Vector3 a, Vector3 b, float w, float sp) {
-            if (f == t || byKey.ContainsKey((f, t))) return;
+            var key = (K(a), K(b));
+            if (f == t || gr.byPos.ContainsKey(key)) return;
             var d = b - a; float l = new Vector2(d.x, d.z).magnitude; if (l < .05f) return;
-            var e = new Edge { from = f, to = t, a = a, b = b, len = l, width = w, speed = sp, dir = d / d.magnitude };
+            var e = new Edge { from = f, to = t, a = a, b = b, len = l, width = w, speed = sp, dir = d / d.magnitude, key = key };
             e.right = Vector3.Cross(Vector3.up, new Vector3(d.x, 0, d.z)).normalized;
-            edges.Add(e); byKey[(f, t)] = e;
-            if (!outOf.TryGetValue(f, out var list)) outOf[f] = list = new(); list.Add(e);
+            gr.edges.Add(e); gr.byPos[key] = e;
+            if (!gr.outOf.TryGetValue(f, out var list)) gr.outOf[f] = list = new(); list.Add(e);
         }
-        foreach (var lane in GbgWorld.I.Lanes()) {
+        foreach (var lane in lanes) {
             float sp = SpeedFor(lane.kind);
             for (int k = 0; k + 1 < lane.pts.Length; k++) {
                 int a = Node(lane.pts[k]), b = Node(lane.pts[k + 1]);
@@ -42,17 +49,30 @@ public class Traffic : MonoBehaviour {
                 if (!lane.oneway) Add(b, a, lane.pts[k + 1], lane.pts[k], lane.width, sp);
             }
         }
-        // cars keep going on the rebuilt graph where their edge still exists
+        return gr;
+    }
+
+    /// Start a rebuild in the background when tiles changed; swap it in when it is done.
+    void Rebuild() {
+        if (dirty && pending == null) {
+            dirty = false; var lanes = new List<TileBuilder.Lane>(GbgWorld.I.Lanes());
+            pending = System.Threading.Tasks.Task.Run(() => BuildGraph(lanes));
+        }
+        if (pending == null || !pending.IsCompleted) return;
+        var done = pending; pending = null;
+        if (done.Exception != null) { Debug.LogException(done.Exception); return; }
+        g = done.Result;
+        // cars keep going on the rebuilt graph where their road piece still exists
         for (int i = cars.Count - 1; i >= 0; i--) {
             var c = cars[i];
-            if (byKey.TryGetValue((c.e.from, c.e.to), out var ne)) c.e = ne; else Remove(i);
+            if (g.byPos.TryGetValue(c.e.key, out var ne)) c.e = ne; else Remove(i);
         }
     }
 
     void Remove(int i) { Destroy(cars[i].t.gameObject); cars.RemoveAt(i); }
 
     Edge Next(Edge e) {
-        if (!outOf.TryGetValue(e.to, out var list)) return null;
+        if (!g.outOf.TryGetValue(e.to, out var list)) return null;
         Edge back = null; var opts = new List<Edge>();
         foreach (var n in list) { if (n.to == e.from) back = n; else opts.Add(n); }
         if (opts.Count == 0) return back; // dead end: turn around if the road is two-way
@@ -86,7 +106,7 @@ public class Traffic : MonoBehaviour {
 
     void Update() {
         var w = GbgWorld.I; if (w == null || !w.Ready) return;
-        if (dirty) Rebuild();
+        { var sw = System.Diagnostics.Stopwatch.StartNew(); Rebuild(); TileBuilder.Note("traffic swap", sw); }
         if (edges.Count == 0) return;
         var pl = w.player.transform.position;
         if (cars.Count < target) Spawn(pl);

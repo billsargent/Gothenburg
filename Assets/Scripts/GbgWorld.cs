@@ -112,6 +112,14 @@ public class GbgWorld : MonoBehaviour {
         Neighbours(); if (traffic) traffic.MarkDirty();
     }
 
+    /// Destroy a tile and the meshes and terrain data it made (a full Resources.UnloadUnusedAssets sweep stalls for a second).
+    static void Free(GameObject go) {
+        foreach (var mf in go.GetComponentsInChildren<MeshFilter>(true)) if (mf.sharedMesh) Destroy(mf.sharedMesh);
+        foreach (var mc in go.GetComponentsInChildren<MeshCollider>(true)) if (mc.sharedMesh) Destroy(mc.sharedMesh);
+        foreach (var tr in go.GetComponentsInChildren<Terrain>(true)) if (tr.terrainData) Destroy(tr.terrainData);
+        Destroy(go);
+    }
+
     void Neighbours() {
         foreach (var kv in loaded) {
             var (i, j) = kv.Key; Terrain T(int a, int b) => loaded.TryGetValue((a, b), out var r) ? r.terrain : null;
@@ -132,8 +140,8 @@ public class GbgWorld : MonoBehaviour {
             if (best.HasValue) { yield return LoadTile(best.Value); continue; }
             var drop = new List<(int, int)>();
             foreach (var kv in loaded) if (DistToTile(c, kv.Key) > unloadRadius) drop.Add(kv.Key);
-            foreach (var key in drop) { Destroy(loaded[key].go); loaded.Remove(key); Ground.Remove(key.Item1, key.Item2); }
-            if (drop.Count > 0) { Neighbours(); Resources.UnloadUnusedAssets(); if (traffic) traffic.MarkDirty(); }
+            foreach (var key in drop) { Free(loaded[key].go); loaded.Remove(key); Ground.Remove(key.Item1, key.Item2); }
+            if (drop.Count > 0) { Neighbours(); if (traffic) traffic.MarkDirty(); }
             yield return wait;
         }
     }

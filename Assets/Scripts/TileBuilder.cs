@@ -26,6 +26,7 @@ public static partial class TileBuilder {
     }
 
     public static IEnumerator Build(GbgTile t, Transform root, Result res) {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
         var go = new GameObject($"tile {t.i},{t.j}"); go.transform.SetParent(root, false); res.go = go;
         var org = new Vector2(t.i * T, t.j * T);
         Ground.Add(t); home = t;
@@ -109,9 +110,10 @@ public static partial class TileBuilder {
             if (pb) Portal(roads, pts[^1], pts[^1] - pts[^2], hs[^1], tram ? 3.4f : 4.4f);
             foreach (float off in new[] { -.7175f, .7175f }) Ribbon(buf, "rail", Offset(pts, off), .075f, Add(hs, .04f), Color.white, false);
         }
-        yield return null; home = t;
-        res.terrain = MakeTerrain(go.transform, org, water, paint, levels, stamps);
-        yield return null; home = t;
+        Clock(sw, "s1"); yield return null; sw.Restart(); home = t;
+        // the heights and paint are worked out on a worker thread while the buildings are made here
+        float[,] hgrid = null; float[,,] alpha = null;
+        var job = System.Threading.Tasks.Task.Run(() => TerrainArrays(t, org, water, paint, levels, stamps, out hgrid, out alpha));
 
         // ---------------------------------------------------------------- buildings
         var bld = new MeshBuf(); var win = new MeshBuf();
@@ -124,7 +126,7 @@ public static partial class TileBuilder {
             var inner = new List<GbgTile.Building>();
             foreach (var b in t.buildings) if (b != m && b.rings.Count > 0 && b.rings[0].Length >= 3 && Geo.Inside(m.rings[0], Geo.Centroid(b.rings[0]))) inner.Add(b);
             if (Mall(go.transform, bld, win, shops, t, m, inner, res, placed)) { inMall.Add(m); foreach (var b in inner) inMall.Add(b); }
-            yield return null; home = t;
+            Clock(sw, "s3"); yield return null; sw.Restart(); home = t;
         }
         // landmarks: the parts of a named building take its name; statues mark the square a landmark faces
         var partOf = new Dictionary<GbgTile.Building, string>(); var focus = new List<Vector2>();
@@ -142,9 +144,25 @@ public static partial class TileBuilder {
             if (b.type == "shelter") Shelter(bld, win, b, t);
             else if (b.type == "fountain") Fountain(bld, b);
             else Building(bld, win, b, b.name ?? (partOf.TryGetValue(b, out var pn) ? pn : null), focus);
-            if (++n % 400 == 0) { yield return null; home = t; }
+            if (sw.ElapsedMilliseconds > 6) { Clock(sw, "s4"); yield return null; sw.Restart(); home = t; }
         }
-        yield return null;
+        Clock(sw, "s5"); yield return null; sw.Restart();
+        while (!job.IsCompleted) yield return null;
+        if (job.Exception != null) throw job.Exception;
+        sw.Restart(); home = t;
+        var td = new TerrainData { heightmapResolution = 513, alphamapResolution = 512, baseMapResolution = 256 };
+        td.size = new Vector3(T, TerrSpan, T);
+        td.SetHeightsDelayLOD(0, 0, hgrid);
+        Clock(sw, "s2 heights"); yield return null; sw.Restart(); home = t;
+        var layers = new TerrainLayer[Layers.Length];
+        for (int k = 0; k < Layers.Length; k++) layers[k] = Resources.Load<TerrainLayer>("TerrainLayers/" + Layers[k]);
+        td.terrainLayers = layers;
+        td.SetAlphamaps(0, 0, alpha);
+        Clock(sw, "s2 paint"); yield return null; sw.Restart(); home = t;
+        td.SyncHeightmap();
+        res.terrain = MakeTerrain(go.transform, org, td);
+        Clock(sw, "s2 terrain"); yield return null; sw.Restart(); home = t;
+
 
         // ---------------------------------------------------------------- signs and stops
         bld.yOff = win.yOff = 0; home = t;
@@ -153,23 +171,35 @@ public static partial class TileBuilder {
         foreach (var s in t.stops) StopPole(signs, s, t);
         foreach (var q in t.pois) if (q.kind.StartsWith("artwork=")) Statue(signs, q, t);
         res.stops.AddRange(t.stops);
+        Clock(sw, "e signs"); yield return null; sw.Restart(); home = t;
         Businesses(shops, t, res, placed);
+        Clock(sw, "e shops"); yield return null; sw.Restart(); home = t;
         shops.Build(go.transform, "shops", false);
-
         ground.Build(go.transform, "water", false);
         roads.Build(go.transform, "roads", false);
+        Clock(sw, "e roads"); yield return null; sw.Restart(); home = t;
         var bgo = bridges.Build(go.transform, "bridges", true, true); if (bgo) bgo.layer = GroundLayer;
+        Clock(sw, "e bridges"); yield return null; sw.Restart(); home = t;
         bld.Build(go.transform, "buildings", true, true);
-        win.Build(go.transform, "windows", false);
+        Clock(sw, "e buildings"); yield return null; sw.Restart(); home = t;
+        win.Build(go.transform, "windows", false, false, false); // City/Window has no normal map
         signs.Build(go.transform, "signs", true);
+        Clock(sw, "e windows"); yield return null; sw.Restart(); home = t;
         if (anyWater) WaterBarrier(go.transform, t, org, bridgeLines);
         if (seaWater) { var q = new MeshBuf(); Quays(q, t, org, lakes, bridgeLines); q.Build(go.transform, "quays", true); }
+        Clock(sw, "end");
+    }
+
+    /// Longest stretch of tile building without a yield, by stage (milliseconds): for finding frame hitches.
+    public static readonly Dictionary<string, float> Slowest = new();
+    public static void Note(string stage, System.Diagnostics.Stopwatch sw) => Clock(sw, stage);
+    static void Clock(System.Diagnostics.Stopwatch sw, string stage) {
+        float ms = (float)sw.Elapsed.TotalMilliseconds; if (!Slowest.TryGetValue(stage, out var m) || ms > m) Slowest[stage] = ms; sw.Restart();
     }
 
     // ================================================================ terrain
-    static Terrain MakeTerrain(Transform parent, Vector2 org, byte[] water, byte[] paint, List<float> levels, List<(Vector2[] pts, float[] hs, float half)> stamps) {
-        var td = new TerrainData { heightmapResolution = 513, alphamapResolution = 512, baseMapResolution = 256 };
-        td.size = new Vector3(T, TerrSpan, T);
+    /// Heights and paint for a tile's terrain. Runs on a worker thread: no Unity objects, ground from Ground (locked).
+    static void TerrainArrays(GbgTile t, Vector2 org, byte[] water, byte[] paint, List<float> levels, List<(Vector2[] pts, float[] hs, float half)> stamps, out float[,] h, out float[,,] am) {
         // under roads and tracks the ground takes the road's own (smoothed) height, fading out 3 m past the edge
         const int N = 513; var tgt = new float[N * N]; var wt = new float[N * N];
         foreach (var (pts, hs, half) in stamps)
@@ -187,7 +217,7 @@ public static partial class TileBuilder {
                     else if (w > .99f && wt[i] > .99f && hv < tgt[i]) tgt[i] = hv; // two roads overlap (twin carriageways): the ground goes under the lower one
                 }
             }
-        var h = new float[513, 513];
+        h = new float[513, 513];
         for (int z = 0; z < 513; z++) for (int x = 0; x < 513; x++) {
             // a height point is water when at least two of the four 1 m cells around it are, so the shore runs within
             // half a metre of the mapped line on both sides instead of leaving holes on the land side of the quay
@@ -196,15 +226,11 @@ public static partial class TileBuilder {
             int wn = (water[cz * 512 + cx] != 0 ? 1 : 0) + (water[cz * 512 + px] != 0 ? 1 : 0) + (water[pz * 512 + cx] != 0 ? 1 : 0) + (water[pz * 512 + px] != 0 ? 1 : 0);
             if (wn < 2) w = 0;
             else if (w == 0) w = water[cz * 512 + px] != 0 ? water[cz * 512 + px] : water[pz * 512 + cx] != 0 ? water[pz * 512 + cx] : water[pz * 512 + px];
-            float y = w != 0 ? levels[w] + BedY : Gl(org.x + x, org.y + z);
+            float y = w != 0 ? levels[w] + BedY : Ground.Land(org.x + x, org.y + z, t);
             float sw = wt[z * N + x]; if (w == 0 && sw > 0) y = Mathf.Lerp(y, tgt[z * N + x], sw);
             h[z, x] = Mathf.Clamp01((y - TerrBase) / TerrSpan);
         }
-        td.SetHeights(0, 0, h);
-        var layers = new TerrainLayer[Layers.Length];
-        for (int k = 0; k < Layers.Length; k++) layers[k] = Resources.Load<TerrainLayer>("TerrainLayers/" + Layers[k]);
-        td.terrainLayers = layers;
-        var am = new float[512, 512, Layers.Length];
+        am = new float[512, 512, Layers.Length];
         for (int z = 0; z < 512; z++) for (int x = 0; x < 512; x++) {
             int k = z * 512 + x; byte l = paint[k];
             // slopes: a cliff is rock, a steep bank is grass, unless a road or track was laid there
@@ -217,7 +243,9 @@ public static partial class TileBuilder {
             }
             am[z, x, l] = 1;
         }
-        td.SetAlphamaps(0, 0, am);
+    }
+
+    static Terrain MakeTerrain(Transform parent, Vector2 org, TerrainData td) {
         var go = Terrain.CreateTerrainGameObject(td); go.name = "terrain"; go.transform.SetParent(parent, false); go.layer = GroundLayer;
         go.transform.position = new Vector3(org.x, TerrBase, org.y);
         var ter = go.GetComponent<Terrain>(); ter.materialTemplate = Mats.Get("terrain"); ter.drawInstanced = true; ter.heightmapPixelError = 2; ter.basemapDistance = 250;
