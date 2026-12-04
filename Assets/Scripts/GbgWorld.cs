@@ -12,6 +12,8 @@ public class GbgWorld : MonoBehaviour {
     public static GbgWorld I;
     Traffic traffic;
     public IEnumerable<TileBuilder.Lane> Lanes() { foreach (var r in loaded.Values) foreach (var l in r.lanes) yield return l; }
+    public IEnumerable<TileBuilder.Door> Doors() { foreach (var r in loaded.Values) foreach (var d in r.doors) yield return d; }
+    public IEnumerable<GbgTile.Stop> Stops() { foreach (var r in loaded.Values) foreach (var s in r.stops) yield return s; }
     public bool IsLoaded(Vector3 p) => loaded.ContainsKey(TileAt(p));
     public Walker player;
     GbgIndex index; readonly Dictionary<(int, int), GbgIndex.Entry> entries = new();
@@ -43,7 +45,7 @@ public class GbgWorld : MonoBehaviour {
         player = pg.AddComponent<Walker>(); player.cam = cam; player.frozen = true;
         cam.transform.SetParent(pg.transform, false); cam.transform.localPosition = new Vector3(0, 1.64f, 0); cam.transform.localRotation = Quaternion.identity;
 
-        gameObject.AddComponent<Transit>(); traffic = gameObject.AddComponent<Traffic>();
+        gameObject.AddComponent<Transit>(); gameObject.AddComponent<Interiors>(); traffic = gameObject.AddComponent<Traffic>();
         var spawn = Places[0]; var p = Geo.World(spawn.lat, spawn.lon);
         yield return EnsureLoaded(p, 1);
         Ready = true;
@@ -140,7 +142,7 @@ public class GbgWorld : MonoBehaviour {
     }
 
     // ---------------------------------------------------------------- HUD
-    string street = ""; float streetAt; float fps, fpsT; int frames;
+    string street = ""; float streetAt; string boardStop; List<(string line, string to, string mode, int min)> board; float fps, fpsT; int frames;
     public string Street => street;
     void Update() {
         frames++; fpsT += Time.unscaledDeltaTime; if (fpsT > .5f) { fps = frames / fpsT; frames = 0; fpsT = 0; }
@@ -150,6 +152,14 @@ public class GbgWorld : MonoBehaviour {
             streetAt = Time.time + .3f; var pp = player.transform.position; var c = new Vector2(pp.x, pp.z); float best = 30; string s = "";
             foreach (var r in loaded.Values) foreach (var (a, b, n) in r.named) { float d = Geo.SegDist(c, a, b); if (d < best) { best = d; s = n; } }
             street = s;
+            // departure board for the stop the player stands at
+            board = null; boardStop = null;
+            var tr = Transit.I; var inn = Interiors.I;
+            if (tr != null && !tr.IsRiding && (inn == null || inn.Where == null)) {
+                float sb = 30 * 30;
+                foreach (var st in Stops()) { if (!tr.HasStop(st.name)) continue; float dd = (st.p - c).sqrMagnitude; if (dd < sb) { sb = dd; boardStop = st.name; } }
+                if (boardStop != null) board = tr.Departures(boardStop);
+            }
         }
     }
 
@@ -163,12 +173,26 @@ public class GbgWorld : MonoBehaviour {
         void Shadowed(Rect r, string s, GUIStyle st) { var c = st.normal.textColor; st.normal.textColor = new Color(0, 0, 0, .6f); GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), s, st); st.normal.textColor = c; GUI.Label(r, s, st); }
         if (!Ready) { Shadowed(new Rect(30, 30, 900, 40), "Building Göteborg…", big); return; }
         var p = player.transform.position;
-        Shadowed(new Rect(24, 18, 900, 40), string.IsNullOrEmpty(street) ? "Göteborg" : street, big);
+        var inside = Interiors.I != null ? Interiors.I.Where : null;
+        Shadowed(new Rect(24, 18, 900, 40), inside ?? (string.IsNullOrEmpty(street) ? "Göteborg" : street), big);
         Shadowed(new Rect(26, 56, 900, 22), $"x {p.x:0} z {p.z:0}   tile {Mathf.FloorToInt(p.x / 512)},{Mathf.FloorToInt(p.z / 512)}   tiles {loaded.Count}{(Busy ? " (loading)" : "")}   {fps:0} fps{(player.Flying ? "   FLYING" : "")}   cars {(traffic ? traffic.Count : 0)}   {ClockText()}", small);
         var tr = Transit.I;
         if (tr != null && tr.RideInfo != "") Shadowed(new Rect(26, 84, 1200, 30), tr.RideInfo, small);
-        if (tr != null && tr.Hint != "") Shadowed(new Rect(Screen.width * .5f - 250, Screen.height * .62f, 500, 30), tr.Hint, big);
-        var help = "WASD move · Shift run · Space jump · V fly · E board/leave tram or bus · click to look · ";
+        var hint = Interiors.I != null && Interiors.I.Hint != "" ? Interiors.I.Hint : tr != null ? tr.Hint : "";
+        if (hint != "") Shadowed(new Rect(Screen.width * .5f - 350, Screen.height * .62f, 700, 34), hint, big);
+        if (board != null && board.Count > 0) {
+            float bw = 430, bx = Screen.width - bw - 20, by = 20, lh = 24;
+            GUI.color = new Color(.05f, .1f, .2f, .82f); GUI.DrawTexture(new Rect(bx, by, bw, 44 + board.Count * lh), Texture2D.whiteTexture); GUI.color = Color.white;
+            Shadowed(new Rect(bx + 12, by + 6, bw - 20, 30), $"Avgångar · {boardStop}", small);
+            for (int k = 0; k < board.Count; k++) {
+                var (line, to, mode, min) = board[k]; float y = by + 34 + k * lh;
+                GUI.color = mode == "tram" ? new Color(.2f, .5f, .95f) : new Color(.15f, .65f, .35f); GUI.DrawTexture(new Rect(bx + 12, y + 2, 40, 19), Texture2D.whiteTexture); GUI.color = Color.white;
+                GUI.Label(new Rect(bx + 14, y, 40, 22), line, small);
+                GUI.Label(new Rect(bx + 62, y, bw - 140, 22), to, small);
+                GUI.Label(new Rect(bx + bw - 72, y, 64, 22), min <= 0 ? "Nu" : $"{min} min", small);
+            }
+        }
+        var help = "WASD move · Shift run · Space jump · V fly · E board/leave tram or bus, enter shops · click to look · ";
         for (int k = 0; k < Places.Length; k++) help += $"{(k + 1) % 10} {Places[k].name}  ";
         Shadowed(new Rect(26, Screen.height - 30, Screen.width - 420, 24), help, small);
         Shadowed(new Rect(Screen.width - 390, Screen.height - 30, 380, 24), "Kartdata © OpenStreetMap-bidragsgivare, ODbL", small);

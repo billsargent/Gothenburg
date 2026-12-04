@@ -4,8 +4,9 @@ using UnityEngine;
 
 /// Builds one 512 m tile: terrain (with the water cut down into it), roads, rails, buildings, street signs and stops.
 /// Heights come from the tile's elevation grid through Gy(); lines are cut into short pieces so they follow it.
-public static class TileBuilder {
+public static partial class TileBuilder {
     public const float T = 512, WaterY = -.6f, BedY = -3f, TerrBase = -8f, TerrSpan = 240f;
+    public const int GroundLayer = 8; // terrain and bridge decks, for vehicles that sit on the surface
     static GbgTile home; // the tile being built; ground lookups outside loaded tiles clamp to it
     static float Gy(float x, float z) => Ground.At(x, z, home);
     static float Gy(Vector2 p) => Ground.At(p.x, p.y, home);
@@ -18,6 +19,8 @@ public static class TileBuilder {
     public class Result {
         public GameObject go; public Terrain terrain; public readonly List<(Vector2 a, Vector2 b, string name)> named = new();
         public readonly List<Lane> lanes = new(); // drivable road centre lines with their surface heights, for traffic
+        public readonly List<Door> doors = new(); // businesses you can go into
+        public readonly List<GbgTile.Stop> stops = new();
     }
 
     public static IEnumerator Build(GbgTile t, Transform root, Result res) {
@@ -48,9 +51,6 @@ public static class TileBuilder {
             int k = z * 512 + x; byte w = water[k];
             if ((x > 0 && water[k - 1] != w) || (x < 511 && water[k + 1] != w) || (z > 0 && water[k - 512] != w) || (z < 511 && water[k + 512] != w)) paint[k] = LRock;
         }
-        res.terrain = MakeTerrain(go.transform, org, water, paint, levels);
-        yield return null; home = t;
-
         var ground = new MeshBuf();
         if (anyWater) {
             float y = WaterY;
@@ -61,11 +61,12 @@ public static class TileBuilder {
         // ---------------------------------------------------------------- roads and rails
         var roads = new MeshBuf(); var bridges = new MeshBuf();
         var bridgeLines = new List<(Vector2[] pts, float w)>();
+        var stamps = new List<(Vector2[] pts, float[] hs, float half)>(); // ground pressed flat under roads and tracks
         foreach (var r in t.roads) {
             if ((r.flags & GbgTile.FTunnel) != 0 || r.pts.Length < 2) continue;
             string k = r.Kind; string mat; float y; Color32 col = Color.white;
             switch (k) {
-                case "pedestrian": mat = "cobble"; y = .055f; break;
+                case "pedestrian": mat = (r.flags & GbgTile.FIndoor) != 0 ? "floortile" : "cobble"; y = .055f; break;
                 case "footway": case "path": case "steps": case "track": mat = "sidewalk"; y = .06f; break;
                 case "cycleway": mat = "asphalt"; y = .058f; col = new Color32(196, 150, 140, 255); break;
                 case "service": mat = "asphalt"; y = .045f; break;
@@ -75,6 +76,7 @@ public static class TileBuilder {
             var buf = bridge ? bridges : roads;
             var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, y + .04f);
             Ribbon(buf, mat, pts, r.width, hs, col, true);
+            if (!bridge) stamps.Add((pts, Add(hs, -y - .07f), r.width * .5f));
             if (k is not ("footway" or "path" or "steps" or "cycleway" or "track" or "pedestrian")) {
                 var p3 = new Vector3[pts.Length]; for (int q = 0; q < pts.Length; q++) p3[q] = new(pts[q].x, hs[q], pts[q].y);
                 res.lanes.Add(new Lane { pts = p3, kind = k, width = r.width, oneway = (r.flags & GbgTile.FOneway) != 0 });
@@ -89,15 +91,29 @@ public static class TileBuilder {
             var buf = bridge ? bridges : roads;
             var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, .075f);
             Ribbon(buf, "ballast", pts, tram ? 2.6f : 3.4f, Add(hs, -.04f), Color.white, true);
+            if (!bridge) stamps.Add((pts, Add(hs, -.1f), tram ? 1.6f : 2.0f));
             foreach (float off in new[] { -.7175f, .7175f }) Ribbon(buf, "rail", Offset(pts, off), .075f, Add(hs, .04f), Color.white, false);
         }
-        yield return null;
+        yield return null; home = t;
+        res.terrain = MakeTerrain(go.transform, org, water, paint, levels, stamps);
+        yield return null; home = t;
 
         // ---------------------------------------------------------------- buildings
         var bld = new MeshBuf(); var win = new MeshBuf();
         var parts = new List<Vector2>(); foreach (var b in t.buildings) if (b.type == "part") parts.Add(Geo.Centroid(b.rings[0]));
+        var shops = new MeshBuf(); var placed = new HashSet<GbgTile.Poi>();
+        // shopping centres first: the buildings and parts inside one go into its blocks
+        var inMall = new HashSet<GbgTile.Building>();
+        foreach (var m in t.buildings) {
+            if (m.type != "mall" || m.rings.Count == 0 || m.rings[0].Length < 3) continue;
+            var inner = new List<GbgTile.Building>();
+            foreach (var b in t.buildings) if (b != m && b.rings.Count > 0 && b.rings[0].Length >= 3 && Geo.Inside(m.rings[0], Geo.Centroid(b.rings[0]))) inner.Add(b);
+            if (Mall(go.transform, bld, win, shops, t, m, inner, res, placed)) { inMall.Add(m); foreach (var b in inner) inMall.Add(b); }
+            yield return null; home = t;
+        }
         int n = 0;
         foreach (var b in t.buildings) {
+            if (inMall.Contains(b)) continue;
             if (b.type != "part" && parts.Count > 0) { bool hasPart = false; foreach (var p in parts) if (Geo.Inside(b.rings[0], p)) { hasPart = true; break; } if (hasPart) continue; }
             float gy = float.MaxValue; foreach (var p in b.rings[0]) gy = Mathf.Min(gy, Gy(p));
             bld.yOff = win.yOff = gy;
@@ -111,24 +127,44 @@ public static class TileBuilder {
         var signs = new MeshBuf();
         StreetSigns(signs, t);
         foreach (var s in t.stops) StopPole(signs, s, t);
+        res.stops.AddRange(t.stops);
+        Businesses(shops, t, res, placed);
+        shops.Build(go.transform, "shops", false);
 
         ground.Build(go.transform, "water", false);
         roads.Build(go.transform, "roads", false);
-        bridges.Build(go.transform, "bridges", true, true);
+        var bgo = bridges.Build(go.transform, "bridges", true, true); if (bgo) bgo.layer = GroundLayer;
         bld.Build(go.transform, "buildings", true, true);
         win.Build(go.transform, "windows", false);
         signs.Build(go.transform, "signs", true);
         if (anyWater) WaterBarrier(go.transform, t, org, bridgeLines);
+        if (seaWater) { var q = new MeshBuf(); Quays(q, t, org, lakes); q.Build(go.transform, "quays", true); }
     }
 
     // ================================================================ terrain
-    static Terrain MakeTerrain(Transform parent, Vector2 org, byte[] water, byte[] paint, List<float> levels) {
+    static Terrain MakeTerrain(Transform parent, Vector2 org, byte[] water, byte[] paint, List<float> levels, List<(Vector2[] pts, float[] hs, float half)> stamps) {
         var td = new TerrainData { heightmapResolution = 513, alphamapResolution = 512, baseMapResolution = 256 };
         td.size = new Vector3(T, TerrSpan, T);
+        // under roads and tracks the ground takes the road's own (smoothed) height, fading out 3 m past the edge
+        const int N = 513; var tgt = new float[N * N]; var wt = new float[N * N];
+        foreach (var (pts, hs, half) in stamps)
+            for (int k = 0; k + 1 < pts.Length; k++) {
+                Vector2 a = pts[k] - org, b = pts[k + 1] - org; float reach = half + 3.5f;
+                int x0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.x, b.x) - reach)), x1 = Mathf.Min(N - 1, Mathf.CeilToInt(Mathf.Max(a.x, b.x) + reach));
+                int z0 = Mathf.Max(0, Mathf.FloorToInt(Mathf.Min(a.y, b.y) - reach)), z1 = Mathf.Min(N - 1, Mathf.CeilToInt(Mathf.Max(a.y, b.y) + reach));
+                var ab = b - a; float l2 = Mathf.Max(ab.sqrMagnitude, 1e-6f);
+                for (int z = z0; z <= z1; z++) for (int x = x0; x <= x1; x++) {
+                    var p = new Vector2(x, z); float tt = Mathf.Clamp01(Vector2.Dot(p - a, ab) / l2); float d = Vector2.Distance(p, a + ab * tt);
+                    if (d > reach) continue;
+                    float w = d <= half + .5f ? 1 : 1 - (d - half - .5f) / 3f; int i = z * N + x;
+                    if (w > wt[i] + .001f) { wt[i] = w; tgt[i] = Mathf.Lerp(hs[k], hs[k + 1], tt); }
+                }
+            }
         var h = new float[513, 513];
         for (int z = 0; z < 513; z++) for (int x = 0; x < 513; x++) {
             int cz = Mathf.Min(z, 511), cx = Mathf.Min(x, 511); byte w = water[cz * 512 + cx];
             float y = w != 0 ? levels[w] + BedY : Gy(org.x + x, org.y + z);
+            float sw = wt[z * N + x]; if (w == 0 && sw > 0) y = Mathf.Lerp(y, tgt[z * N + x], sw);
             h[z, x] = Mathf.Clamp01((y - TerrBase) / TerrSpan);
         }
         td.SetHeights(0, 0, h);
@@ -138,7 +174,7 @@ public static class TileBuilder {
         var am = new float[512, 512, Layers.Length];
         for (int z = 0; z < 512; z++) for (int x = 0; x < 512; x++) am[z, x, paint[z * 512 + x]] = 1;
         td.SetAlphamaps(0, 0, am);
-        var go = Terrain.CreateTerrainGameObject(td); go.name = "terrain"; go.transform.SetParent(parent, false);
+        var go = Terrain.CreateTerrainGameObject(td); go.name = "terrain"; go.transform.SetParent(parent, false); go.layer = GroundLayer;
         go.transform.position = new Vector3(org.x, TerrBase, org.y);
         var ter = go.GetComponent<Terrain>(); ter.materialTemplate = Mats.Get("terrain"); ter.drawInstanced = true; ter.heightmapPixelError = 2; ter.basemapDistance = 250;
         ter.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off; ter.treeDistance = 0; ter.detailObjectDistance = 0;
@@ -179,7 +215,19 @@ public static class TileBuilder {
     /// (an end that sits over water, where the way was cut at a tile edge, takes the other end's height).
     static float[] LineHeights(Vector2[] pts, bool bridge, float lift) {
         var h = new float[pts.Length];
-        if (!bridge) { for (int k = 0; k < pts.Length; k++) h[k] = Gy(pts[k]) + lift; return h; }
+        if (!bridge) {
+            // ground profile smoothed along the line (about 30 m window), pinned to the true ground at the ends
+            int n = pts.Length; var raw = new float[n]; var arc = new float[n];
+            for (int k = 0; k < n; k++) { raw[k] = Gy(pts[k]); if (k > 0) arc[k] = arc[k - 1] + Vector2.Distance(pts[k - 1], pts[k]); }
+            for (int k = 0; k < n; k++) {
+                float sum = 0, ws = 0;
+                for (int q = k; q >= 0 && arc[k] - arc[q] <= 15; q--) { float ww = 1 - (arc[k] - arc[q]) / 16; sum += raw[q] * ww; ws += ww; }
+                for (int q = k + 1; q < n && arc[q] - arc[k] <= 15; q++) { float ww = 1 - (arc[q] - arc[k]) / 16; sum += raw[q] * ww; ws += ww; }
+                float pin = Mathf.Clamp01(Mathf.Min(arc[k], arc[n - 1] - arc[k]) / 15);
+                h[k] = Mathf.Lerp(raw[k], sum / ws, pin) + lift;
+            }
+            return h;
+        }
         float a = Gy(pts[0]), b = Gy(pts[^1]);
         if (a < 1) a = Mathf.Max(a, b); if (b < 1) b = Mathf.Max(a, b);
         float total = 0; for (int k = 0; k + 1 < pts.Length; k++) total += Vector2.Distance(pts[k], pts[k + 1]);
@@ -217,24 +265,73 @@ public static class TileBuilder {
         }
     }
     static void BridgeSides(MeshBuf b, Vector2[] pts, float w, float[] ys) {
-        // walls between two heights that may differ at each end, so the sides follow a sloping deck
+        // short bridges are the old stone arches over the canals: granite sides that come down to the water at the
+        // ends and arch up in the middle. Longer ones are concrete with a flat underside.
+        float total = 0; var arc = new float[pts.Length];
+        for (int k = 1; k < pts.Length; k++) { total += Vector2.Distance(pts[k - 1], pts[k]); arc[k] = total; }
+        bool stone = total < 70;
+        string mat = stone ? "stone" : "concrete";
+        float Under(int k) {
+            float deck = ys[k] - (stone ? .7f : 1.1f);
+            if (!stone) return deck;
+            float u = total > 0 ? arc[k] / total : .5f, arch = Mathf.Sqrt(Mathf.Sin(Mathf.PI * Mathf.Clamp01(u)));
+            return Mathf.Lerp(WaterY - .2f, deck, arch);
+        }
         void Side(Vector2 p0, Vector2 p1, float b0, float t0, float b1, float t1) {
             float l = Vector2.Distance(p0, p1);
-            b.Quad("concrete", new(p0.x, b0, p0.y), new(p0.x, t0, p0.y), new(p1.x, t1, p1.y), new(p1.x, b1, p1.y), new(0, b0), new(0, t0), new(l, t1), new(l, b1), Color.white);
+            b.Quad(mat, new(p0.x, b0, p0.y), new(p0.x, t0, p0.y), new(p1.x, t1, p1.y), new(p1.x, b1, p1.y), new(0, b0), new(0, t0), new(l, t1), new(l, b1), Color.white);
         }
         foreach (float side in new[] { 1f, -1f }) {
             var e = Offset(pts, side * w * .5f);
             for (int k = 0; k + 1 < e.Length; k++) {
                 int i0 = side > 0 ? k + 1 : k, i1 = side > 0 ? k : k + 1; // outward-facing
-                Side(e[i0], e[i1], ys[i0] - 1.1f, ys[i0] + .9f, ys[i1] - 1.1f, ys[i1] + .9f);
+                Side(e[i0], e[i1], Under(i0), ys[i0] + .9f, Under(i1), ys[i1] + .9f);
                 Side(e[i1], e[i0], ys[i1], ys[i1] + .9f, ys[i0], ys[i0] + .9f); // inner face of the parapet
             }
         }
         var L0 = Offset(pts, w * .5f); var R0 = Offset(pts, -w * .5f);
         for (int k = 0; k + 1 < pts.Length; k++) { // underside
-            float y0 = ys[k] - 1.1f, y1 = ys[k + 1] - 1.1f;
+            float y0 = Under(k), y1 = Under(k + 1);
             Vector3 a = new(L0[k].x, y0, L0[k].y), bb = new(L0[k + 1].x, y1, L0[k + 1].y), c = new(R0[k + 1].x, y1, R0[k + 1].y), d = new(R0[k].x, y0, R0[k].y);
-            b.Quad("concrete", d, c, bb, a, Vector2.zero, Vector2.up, Vector2.one, Vector2.right, Color.white);
+            b.Quad(mat, d, c, bb, a, Vector2.zero, Vector2.up, Vector2.one, Vector2.right, Color.white);
+        }
+        // a cap on each parapet
+        foreach (float side in new[] { 1f, -1f }) {
+            var o = Offset(pts, side * (w * .5f + .12f)); var i = Offset(pts, side * (w * .5f - .12f));
+            for (int k = 0; k + 1 < pts.Length; k++) {
+                float y0 = ys[k] + .92f, y1 = ys[k + 1] + .92f;
+                Vector3 a = new(o[k].x, y0, o[k].y), bb = new(o[k + 1].x, y1, o[k + 1].y), c = new(i[k + 1].x, y1, i[k + 1].y), d = new(i[k].x, y0, i[k].y);
+                if (side > 0) b.Quad(mat, d, c, bb, a, o[k], o[k + 1], i[k + 1], i[k], Color.white); else b.Quad(mat, a, bb, c, d, o[k], o[k + 1], i[k + 1], i[k], Color.white);
+            }
+        }
+    }
+
+    // ================================================================ quays
+    /// Stone quay walls along the sea-level water (river, harbour, canals): a granite coping at street level and a
+    /// vertical wall down to the bed, set a metre into the water so the terrain's step down is hidden behind it.
+    static void Quays(MeshBuf b, GbgTile t, Vector2 org, List<(List<Vector2[]> rings, float level)> lakes) {
+        var lakeSet = new HashSet<List<Vector2[]>>(); foreach (var (r, _) in lakes) lakeSet.Add(r);
+        foreach (var a in t.areas) {
+            if (a.Kind != "water" || lakeSet.Contains(a.rings)) continue;
+            for (int ri = 0; ri < a.rings.Count; ri++) {
+                var ring = Geo.Oriented(a.rings[ri], ri == 0); // outer CCW, holes CW: land is always on the right
+                for (int k = 0; k < ring.Length; k++) {
+                    Vector2 p0 = ring[k], p1 = ring[(k + 1) % ring.Length]; float l = Vector2.Distance(p0, p1); if (l < .2f) continue;
+                    var mid = (p0 + p1) * .5f - org; if (mid.x < .6f || mid.y < .6f || mid.x > T - .6f || mid.y > T - .6f) continue; // tile edge, not a shore
+                    var d = (p1 - p0) / l; var water = new Vector2(-d.y, d.x); // left of the edge
+                    int steps = Mathf.Max(1, Mathf.CeilToInt(l / 6));
+                    for (int s = 0; s < steps; s++) {
+                        Vector2 a0 = Vector2.Lerp(p0, p1, s / (float)steps), a1 = Vector2.Lerp(p0, p1, (s + 1) / (float)steps);
+                        Vector2 w0 = a0 + water * 1.0f, w1 = a1 + water * 1.0f;
+                        float g0 = Mathf.Max(Gy(a0 - water * .5f), .3f) + .2f, g1 = Mathf.Max(Gy(a1 - water * .5f), .3f) + .2f;
+                        // coping from the land edge out to the wall, then the wall face down to the bed
+                        b.Quad("stone", new(a0.x, g0, a0.y), new(w0.x, g0, w0.y), new(w1.x, g1, w1.y), new(a1.x, g1, a1.y), a0, w0, w1, a1, new Color32(205, 205, 200, 255));
+                        b.Quad("stone", new(w1.x, BedY, w1.y), new(w1.x, g1, w1.y), new(w0.x, g0, w0.y), new(w0.x, BedY, w0.y), new(0, BedY), new(0, g1), new(Vector2.Distance(w0, w1), g0), new(Vector2.Distance(w0, w1), BedY), Color.white);
+                        // the kerb's land-side face (20 cm)
+                        b.Quad("stone", new(a0.x, g0 - .35f, a0.y), new(a0.x, g0, a0.y), new(a1.x, g1, a1.y), new(a1.x, g1 - .35f, a1.y), new(0, 0), new(0, .35f), new(1, .35f), new(1, 0), new Color32(205, 205, 200, 255));
+                    }
+                }
+            }
         }
     }
 
@@ -286,7 +383,7 @@ public static class TileBuilder {
                 s.wall = "sandstone"; s.tint = new Color32(235, 225, 210, 255); s.roof = "copper"; s.spacing = 4.5f; s.ww = 1.5f; s.wh = 4.5f; s.sill = 2.5f; return s;
         }
         bool modern = b.year >= 1960 || (b.year == 0 && (hgt > 28 || (c.x < -1300 && c.y > -500) || (c.y > 250 && c.x > -700))); // Lindholmen and Hisingen waterfront are mostly new
-        bool office = ty is "commercial" or "office" or "retail" or "hotel" or "government" or "university" or "college" or "hospital" or "public" or "civic" or "train_station" or "transportation" or "school";
+        bool office = ty is "mall" or "commercial" or "office" or "retail" or "hotel" or "government" or "university" or "college" or "hospital" or "public" or "civic" or "train_station" or "transportation" or "school";
         if (modern && office) {
             if (r0 < .55f) { s.wall = "glassgrid"; s.ribbon = true; s.window = "wintower"; s.spacing = 1.8f; s.wh = 2.2f; s.sill = .6f; s.tint = Color.white; }
             else { s.wall = r1 < .5f ? "facade" : "concretetile"; s.tint = Color.white; s.spacing = 2.2f; s.ww = 1.7f; s.wh = 2.0f; s.sill = .7f; }
@@ -508,11 +605,12 @@ public static class TileBuilder {
         Text(b, c, along, text, letter, ink, true);
     }
 
-    public static void Box(MeshBuf b, string mat, Vector3 c, Vector3 size, Vector2 normal2) {
+    public static void Box(MeshBuf b, string mat, Vector3 c, Vector3 size, Vector2 normal2) => Box(b, mat, c, size, normal2, Color.white);
+    public static void Box(MeshBuf b, string mat, Vector3 c, Vector3 size, Vector2 normal2, Color32 col) {
         var nz = new Vector3(normal2.x, 0, normal2.y).normalized; var nx = Vector3.Cross(Vector3.up, nz); var ny = Vector3.up;
         Vector3 hx = nx * size.x * .5f, hy = ny * size.y * .5f, hz = nz * size.z * .5f;
         void F(Vector3 n, Vector3 u, Vector3 v, float su, float sv) { // face with normal n, spanned by u (right) and v (up) as seen from outside
-            var o = c + n; b.Quad(mat, o - u - v, o - u + v, o + u + v, o + u - v, new(0, 0), new(0, sv), new(su, sv), new(su, 0), Color.white);
+            var o = c + n; b.Quad(mat, o - u - v, o - u + v, o + u + v, o + u - v, new(0, 0), new(0, sv), new(su, sv), new(su, 0), col);
         }
         F(hz, -hx, hy, size.x, size.y); F(-hz, hx, hy, size.x, size.y); F(hx, hz, hy, size.z, size.y); F(-hx, -hz, hy, size.z, size.y);
         F(hy, hx, hz, size.x, size.z); F(-hy, hx, -hz, size.x, size.z);

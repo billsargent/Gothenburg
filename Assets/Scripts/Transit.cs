@@ -8,10 +8,10 @@ using UnityEngine;
 public class Transit : MonoBehaviour {
     [System.Serializable] class RouteFile { public RouteData[] routes; }
     [System.Serializable] class StopData { public string name; public float d; }
-    [System.Serializable] class RouteData { public string mode, @ref, name, colour; public float[] x, z; public int[] bridge; public float length; public StopData[] stops; }
+    [System.Serializable] class RouteData { public string mode, @ref, name, colour, to; public int interval; public float[] x, z; public int[] bridge; public float length; public StopData[] stops; }
 
     public class Route {
-        public string mode, line, name; public Vector2[] pts; public float[] cum; public bool[] bridge;
+        public string mode, line, name, dest; public Vector2[] pts; public float[] cum; public bool[] bridge;
         public string[] stopNames; public float[] stopD, arrive, depart; public float trip, headway, phase;
         public Rect bounds; public int sections; public float sectionLen;
     }
@@ -51,12 +51,51 @@ public class Transit : MonoBehaviour {
                 if (s > 0) t += Leg(r.stopD[s] - r.stopD[s - 1], v, acc);
                 r.arrive[s] = t; t += s == 0 || s == n - 1 ? 0 : dwell; r.depart[s] = t;
             }
-            r.trip = t; r.headway = tram ? 600 : 900;
+            r.trip = t; r.headway = Headway(d);
+            r.dest = System.Array.FindLast(r.stopNames, x => !string.IsNullOrEmpty(x)) ?? d.to ?? "";
             r.phase = Geo.Rand(Geo.Hash(r.pts[0].x + r.line.GetHashCode() % 997, r.pts[0].y), 3) * r.headway;
             r.sections = tram ? 3 : 1; r.sectionLen = tram ? 10.2f : 12f;
             routes.Add(r);
         }
-        Debug.Log($"Transit: {routes.Count} routes");
+        // which routes call at each stop name, for the departure boards
+        foreach (var r in routes) for (int s = 0; s < r.stopNames.Length - 1; s++) {
+            var nm = r.stopNames[s]; if (string.IsNullOrEmpty(nm)) continue;
+            if (!calls.TryGetValue(nm, out var l)) calls[nm] = l = new();
+            l.Add((r, s));
+        }
+        Debug.Log($"Transit: {routes.Count} routes, {calls.Count} named stops");
+    }
+
+    /// Seconds between departures. OSM gives an interval for a few lines; otherwise it goes by the kind of line,
+    /// roughly as Västtrafik runs them in the daytime: trams and city buses every 10 minutes, express (X) buses every 15,
+    /// regional buses (three digits) every 30.
+    static float Headway(RouteData d) {
+        if (d.interval > 0) return Mathf.Clamp(d.interval * 60, 300, 3600);
+        if (d.mode == "tram") return 600;
+        var rf = (d.@ref ?? "").Trim();
+        if (rf.StartsWith("X")) return 900;
+        if (int.TryParse(rf, out int n)) return n < 100 ? 600 : n < 1000 ? 1800 : 1200;
+        return 1200;
+    }
+
+    readonly Dictionary<string, List<(Route r, int s)>> calls = new();
+    public bool HasStop(string name) => name != null && calls.ContainsKey(name);
+
+    /// Next departures from a stop: line, destination and minutes, soonest first (one per line and direction).
+    public List<(string line, string to, string mode, int min)> Departures(string stop, int max = 8) {
+        var best = new Dictionary<(string, string), (string mode, double t)>();
+        if (stop != null && calls.TryGetValue(stop, out var l))
+            foreach (var (r, s) in l) {
+                double k = System.Math.Ceiling((clock - r.phase - r.depart[s]) / r.headway);
+                double t = r.phase + k * r.headway + r.depart[s];
+                var key = (r.line, r.dest);
+                if (!best.TryGetValue(key, out var b) || t < b.t) best[key] = (r.mode, t);
+            }
+        var o = new List<(string, string, string, int)>();
+        foreach (var kv in best) o.Add((kv.Key.Item1, kv.Key.Item2, kv.Value.mode, (int)((kv.Value.t - clock) / 60)));
+        o.Sort((a, b) => a.Item4 != b.Item4 ? a.Item4.CompareTo(b.Item4) : string.CompareOrdinal(a.Item1, b.Item1));
+        if (o.Count > max) o.RemoveRange(max, o.Count - max);
+        return o;
     }
 
     /// Time to cover a leg of length L from stop to stop with cruise speed v and acceleration a.
@@ -118,8 +157,9 @@ public class Transit : MonoBehaviour {
                 float e = (float)(clock - Departure(r, k));
                 var (d, _) = Where(r, e);
                 var head = At(r, d);
-                if ((new Vector2(head.x, head.z) - c).sqrMagnitude > rad * rad) continue;
-                if (!GbgWorld.I.IsLoaded(head)) continue;
+                bool mine = Riding != null && Riding.r == r && Riding.k == k; // the ride keeps going wherever it is
+                if (!mine && (new Vector2(head.x, head.z) - c).sqrMagnitude > rad * rad) continue;
+                if (!mine && !GbgWorld.I.IsLoaded(head)) continue;
                 if (!live.TryGetValue((r, k), out var veh)) live[(r, k)] = veh = Take(r, k);
                 veh.seen = true; Place(veh, d);
             }
@@ -145,13 +185,20 @@ public class Transit : MonoBehaviour {
         return v;
     }
 
+    /// Track or road surface under a point: the terrain (pressed flat under tracks) or a bridge deck.
+    static Vector3 Surface(Vector3 p) {
+        if (Physics.Raycast(p + Vector3.up * 6, Vector3.down, out var hit, 14, 1 << TileBuilder.GroundLayer)) return new Vector3(p.x, hit.point.y + .05f, p.z);
+        return p;
+    }
+
     static void Place(Vehicle v, float d) {
         var r = v.r; float gap = .35f;
         for (int s = 0; s < v.parts.Length; s++) {
             float f = d - s * (r.sectionLen + gap), b = f - r.sectionLen;
-            var pf = At(r, f); var pb = At(r, b); var dir = pf - pb;
-            if (dir.sqrMagnitude < .01f) dir = Vector3.forward;
-            v.parts[s].SetPositionAndRotation((pf + pb) * .5f, Quaternion.LookRotation(dir.normalized, Vector3.up));
+            var pf = Surface(At(r, f)); var pb = Surface(At(r, b)); var pm = Surface(At(r, (f + b) * .5f));
+            var dir = pf - pb; if (dir.sqrMagnitude < .01f) dir = Vector3.forward;
+            var c = (pf + pb) * .5f; c.y = Mathf.Max(c.y, pm.y); // never let the middle dip into a crest
+            v.parts[s].SetPositionAndRotation(c, Quaternion.LookRotation(dir.normalized, Vector3.up));
         }
     }
 
@@ -177,14 +224,15 @@ public class Transit : MonoBehaviour {
         var w = GbgWorld.I; if (w == null || !w.player) return;
         var kb = UnityEngine.InputSystem.Keyboard.current; bool e = kb != null && kb.eKey.wasPressedThisFrame;
         if (Riding == null) {
+            if (Interiors.I != null && Interiors.I.Claims) { Hint = ""; return; } // E opens the door instead
             var cand = Boardable(w.player.transform.position);
-            Hint = cand != null ? $"E: board {(cand.r.mode == "tram" ? "tram" : "bus")} {cand.r.line} towards {cand.r.stopNames[^1]}" : "";
+            Hint = cand != null ? $"E: board {(cand.r.mode == "tram" ? "tram" : "bus")} {cand.r.line} towards {cand.r.dest}" : "";
             if (cand != null && e) Board(cand);
             return;
         }
         var r = Riding.r; var (d, at) = Where(r, (float)(clock - Departure(r, Riding.k)));
         int next = System.Array.FindIndex(r.stopD, sd => sd > d + .5f);
-        RideInfo = $"{(r.mode == "tram" ? "Spårvagn" : "Buss")} {r.line} mot {r.stopNames[^1]}   " + (at >= 0 ? $"Hållplats: {r.stopNames[at]}" : next >= 0 ? $"Nästa: {r.stopNames[next]}" : "");
+        RideInfo = $"{(r.mode == "tram" ? "Spårvagn" : "Buss")} {r.line} mot {r.dest}   " + (at >= 0 ? $"Hållplats: {r.stopNames[at]}" : next >= 0 ? $"Nästa: {r.stopNames[next]}" : "");
         Hint = at >= 0 ? "E: get off" : "";
         if (at >= 0 && at != lastStop) lastStop = at;
         w.player.transform.position = Riding.parts[0].position; // keeps tile streaming centred on the ride

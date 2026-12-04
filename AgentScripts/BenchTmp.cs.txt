@@ -1,8 +1,9 @@
 using System.Collections;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 
-/// TEMPORARY bench: runs only with -bench, visits the places, takes screenshots, logs timings, quits.
+/// TEMPORARY bench: runs only with -bench. Businesses, Nordstan, interiors, departure boards.
 public class BenchTmp : MonoBehaviour {
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Boot() { if (System.Environment.CommandLine.Contains("-bench")) new GameObject("bench").AddComponent<BenchTmp>(); }
@@ -12,50 +13,53 @@ public class BenchTmp : MonoBehaviour {
         dir = Path.Combine(Application.dataPath, "..", "AgentScripts"); Directory.CreateDirectory(dir);
         log = new StreamWriter(Path.Combine(dir, "log.txt")) { AutoFlush = true };
         Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
-        float t0 = Time.realtimeSinceStartup;
-        var w = GbgWorld.I; while (!w.Ready) yield return null;
-        log.WriteLine($"ready after {Time.realtimeSinceStartup - t0:0.0}s, tiles {w.Loaded}");
         Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
-        for (int k = 0; k < GbgWorld.Places.Length; k++) {
-            float t1 = Time.realtimeSinceStartup;
-            w.GoTo(k); yield return null; while (w.player.frozen) yield return null;
-            yield return new WaitForSeconds(1.5f);
-            var cam = w.cam.transform; w.player.frozen = true;
-            cam.localRotation = Quaternion.Euler(4, 0, 0);
-            yield return Shot($"{k}_{GbgWorld.Places[k].name}");
-            log.WriteLine($"{GbgWorld.Places[k].name}: pos {w.player.transform.position}, ground {Ground.At(w.player.transform.position.x, w.player.transform.position.z):0.0}, street '{w.Street}', {Time.realtimeSinceStartup - t1:0.0}s, tiles {w.Loaded}, fps {1 / Time.smoothDeltaTime:0}, transit {Transit.I.LiveCount}, cars {GbgWorld.I.GetComponent<Traffic>().Count}");
-            w.player.frozen = false;
+        var w = GbgWorld.I; while (!w.Ready) yield return null;
+        w.GoTo(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
+        var doors = w.Doors().ToList();
+        log.WriteLine($"doors loaded {doors.Count}, tiles {w.Loaded}");
+        foreach (var s in new[] { "Brunnsparken", "Korsvägen", "Mölnlycke Resecentrum", "Mölnlycke resecentrum" })
+            log.WriteLine($"board {s}: " + string.Join(" | ", Transit.I.Departures(s).Select(d => $"{d.line} {d.to} {d.min}m")));
+        var c = w.cam.transform;
+        c.localRotation = Quaternion.Euler(4, 0, 0); yield return Shot("brunnsparken_board");
+        // Nordstan from the air and inside its streets
+        w.player.frozen = true; c.SetParent(null);
+        var ns = new Vector3(33, 0, 163); c.position = ns + new Vector3(-180, 140, -230); c.rotation = Quaternion.Euler(30, 38, 0); yield return Shot("air_nordstan");
+        c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); c.localRotation = Quaternion.Euler(2, 0, 0);
+        var mall = doors.Where(d => (new Vector2(d.pos.x, d.pos.z) - new Vector2(ns.x, ns.z)).magnitude < 170).OrderBy(d => (new Vector2(d.pos.x, d.pos.z) - new Vector2(ns.x, ns.z)).sqrMagnitude).ToList();
+        log.WriteLine($"Nordstan doors {mall.Count}: " + string.Join(", ", mall.Take(25).Select(d => d.name)));
+        if (mall.Count > 0) {
+            var d = mall[0];
+            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * 2.5f + Vector3.up * .1f, Mathf.Atan2(-d.n.x, -d.n.y) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
+            yield return Shot("nordstan_shopfront");
+            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * 2.5f + Vector3.up * .1f, Mathf.Atan2(d.n.y, -d.n.x) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
+            yield return Shot("nordstan_street");
+            log.WriteLine($"in Nordstan at {w.player.transform.position}, street '{w.Street}'");
         }
-        // aerial views over the centre
-        w.GoTo(0); yield return null; while (w.player.frozen) yield return null;
-        while (w.Busy) yield return null;
-        yield return new WaitForSeconds(3);
-        w.player.frozen = true;
-        var c = w.cam.transform; c.SetParent(null);
-        c.position = new Vector3(-350, 260, -900); c.rotation = Quaternion.Euler(28, 20, 0); yield return Shot("air_south");
-        c.position = new Vector3(-1700, 180, 300); c.rotation = Quaternion.Euler(22, 110, 0); yield return Shot("air_river");
-        c.position = new Vector3(-150, 60, -420); c.rotation = Quaternion.Euler(25, 10, 0); yield return Shot("low_centre");
+        // a shop front on an ordinary street near Domkyrkan
+        var dk = Geo.World(57.70395, 11.96230);
+        var street = doors.Where(d => (new Vector2(d.pos.x, d.pos.z) - new Vector2(ns.x, ns.z)).magnitude > 250).OrderBy(d => (d.pos - dk).sqrMagnitude).Take(3).ToList();
+        int si = 0;
+        foreach (var d in street) {
+            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * 5f + Vector3.up * .1f, Mathf.Atan2(-d.n.x, -d.n.y) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
+            c.localRotation = Quaternion.Euler(-8, 0, 0); yield return Shot($"storefront_{si++}"); log.WriteLine($"storefront {d.name} ({d.kind}) at {d.pos}");
+        }
+        c.localRotation = Quaternion.Euler(4, 0, 0);
+        // interiors of a few kinds
+        foreach (var kind in new[] { "amenity=cafe", "amenity=restaurant", "shop=supermarket", "shop=clothes", "shop=hairdresser", "tourism=hotel", "amenity=pub", "amenity=place_of_worship", "office=company" }) {
+            var d = doors.Where(x => x.kind == kind).OrderBy(x => x.pos.sqrMagnitude).FirstOrDefault();
+            if (d == null) { log.WriteLine($"no door of kind {kind}"); continue; }
+            Interiors.I.Enter(d); yield return new WaitForSeconds(1.2f);
+            w.player.frozen = true; c.localRotation = Quaternion.Euler(8, 0, 0);
+            yield return Shot("inside_" + kind.Replace('=', '_'));
+            log.WriteLine($"inside {d.name} ({kind}): pos {w.player.transform.position}, where '{Interiors.I.Where}', hint '{Interiors.I.Hint}', fps {1 / Time.smoothDeltaTime:0}");
+            w.player.frozen = false; Interiors.I.Exit(); yield return new WaitForSeconds(.5f);
+            log.WriteLine($"  out at {w.player.transform.position}, ground {Ground.At(w.player.transform.position.x, w.player.transform.position.z):0.0}");
+        }
+        // Brunnsparken canal against the photo
+        w.player.frozen = true; c.SetParent(null);
         var cn = Geo.World(57.7065706, 11.9672161); c.position = cn + new Vector3(10, Ground.At(cn.x, cn.z) + 22, -55); c.rotation = Quaternion.Euler(24, -10, 0); yield return Shot("brunnsparken_canal");
-        // tram curves at Järntorget, low and close
-        w.player.frozen = false; c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0);
-        w.GoTo(3); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
-        w.player.frozen = true; c.SetParent(null);
-        var jt = Geo.World(57.69975, 11.95320); float jg = Ground.At(jt.x, jt.z);
-        c.position = new Vector3(jt.x - 45, jg + 14, jt.z - 45); c.rotation = Quaternion.Euler(18, 45, 0); yield return Shot("jarntorget_curve");
-        c.position = new Vector3(jt.x + 45, jg + 14, jt.z + 35); c.rotation = Quaternion.Euler(18, 225, 0); yield return Shot("jarntorget_curve2");
-        // vehicles at Brunnsparken, street level after traffic has filled in
-        c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); w.player.frozen = false;
-        w.GoTo(0); yield return null; while (w.player.frozen) yield return null; yield return new WaitForSeconds(20);
-        w.player.frozen = true; c.localRotation = Quaternion.Euler(6, -30, 0); yield return Shot("vehicles_brunnsparken");
-        log.WriteLine($"after 20 s at Brunnsparken: transit {Transit.I.LiveCount}, cars {GbgWorld.I.GetComponent<Traffic>().Count}, fps {1 / Time.smoothDeltaTime:0}");
-        // fly over the route 40 corridor
-        w.GoTo(8); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(8);
-        w.player.frozen = true; c.SetParent(null);
-        var kv = Geo.World(57.6967, 11.9870); c.position = kv + new Vector3(-250, 160, -300); c.rotation = Quaternion.Euler(28, 40, 0); yield return Shot("air_korsvagen");
-        w.player.frozen = false; c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); c.localRotation = Quaternion.identity;
-        w.GoTo(9); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(8);
-        w.player.frozen = true; c.SetParent(null);
-        var ml = Geo.World(57.6589, 12.1165); c.position = ml + new Vector3(-300, 200, -350); c.rotation = Quaternion.Euler(30, 40, 0); yield return Shot("air_molnlycke");
+        c.position = cn + new Vector3(-30, Ground.At(cn.x, cn.z) + 3, -20); c.rotation = Quaternion.Euler(6, 60, 0); yield return Shot("brunnsparken_canal_low");
         log.WriteLine("done"); log.Close();
         Application.Quit();
     }
