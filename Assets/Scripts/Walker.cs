@@ -4,7 +4,7 @@ using UnityEngine.InputSystem;
 /// First-person walker. WASD/arrows, Shift to run, Space to jump, mouse to look, V toggles free flight for scouting.
 [RequireComponent(typeof(CharacterController))]
 public class Walker : MonoBehaviour {
-    public Camera cam; public bool frozen;
+    public Camera cam; public bool frozen, indoors;
     public float walk = 1.6f, run = 5.5f, flySpeed = 30f;
     public bool Flying { get; private set; }
     CharacterController cc; float yaw, pitch, vy;
@@ -42,7 +42,7 @@ public class Walker : MonoBehaviour {
         var v = (transform.forward * mv.y + transform.right * mv.x) * (fast ? run : walk);
         if (cc.isGrounded) { vy = -1; if (Controls.Down(Act.Jump)) vy = 4.2f; } else vy -= 9.81f * Time.deltaTime;
         v.y = vy; cc.Move(v * Time.deltaTime);
-        var here = transform.position; float g = Ground.At(here.x, here.z);
-        if (here.y < g - 6) Teleport(GbgWorld.FindGround(here), yaw); // fell through the world: put back on the ground
+        var here = transform.position; float g = Ground.Land(here.x, here.z);
+        if (!indoors && here.y < g - 6) Teleport(GbgWorld.FindGround(here), yaw); // fell through the world: put back on the ground
     }
 }

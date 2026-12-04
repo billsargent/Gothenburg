@@ -1,8 +1,9 @@
 using System.Collections;
 using System.IO;
+using System.Linq;
 using UnityEngine;
 
-/// TEMPORARY bench: runs only with -bench, visits the places, takes screenshots, logs timings, quits.
+/// TEMPORARY bench: runs only with -bench. Rides a tram at Brunnsparken, then views the spots the route audit flagged.
 public class BenchTmp : MonoBehaviour {
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Boot() { if (System.Environment.CommandLine.Contains("-bench")) new GameObject("bench").AddComponent<BenchTmp>(); }
@@ -12,53 +13,70 @@ public class BenchTmp : MonoBehaviour {
         dir = Path.Combine(Application.dataPath, "..", "AgentScripts"); Directory.CreateDirectory(dir);
         log = new StreamWriter(Path.Combine(dir, "log.txt")) { AutoFlush = true };
         Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
-        float t0 = Time.realtimeSinceStartup;
-        var w = GbgWorld.I; while (!w.Ready) yield return null;
-        log.WriteLine($"ready after {Time.realtimeSinceStartup - t0:0.0}s, tiles {w.Loaded}");
         Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
-        for (int k = 0; k < GbgWorld.Places.Length; k++) {
-            float t1 = Time.realtimeSinceStartup;
-            w.GoTo(k); yield return null; while (w.player.frozen) yield return null;
-            yield return new WaitForSeconds(1.5f);
-            var cam = w.cam.transform; w.player.frozen = true;
-            cam.localRotation = Quaternion.Euler(4, 0, 0);
-            yield return Shot($"{k}_{GbgWorld.Places[k].name}");
-            log.WriteLine($"{GbgWorld.Places[k].name}: pos {w.player.transform.position}, ground {Ground.At(w.player.transform.position.x, w.player.transform.position.z):0.0}, street '{w.Street}', {Time.realtimeSinceStartup - t1:0.0}s, tiles {w.Loaded}, fps {1 / Time.smoothDeltaTime:0}, transit {Transit.I.LiveCount}, cars {GbgWorld.I.GetComponent<Traffic>().Count}");
-            w.player.frozen = false;
-        }
-        // aerial views over the centre
-        w.GoTo(0); yield return null; while (w.player.frozen) yield return null;
-        while (w.Busy) yield return null;
-        yield return new WaitForSeconds(3);
-        w.player.frozen = true;
-        var c = w.cam.transform; c.SetParent(null);
-        c.position = new Vector3(-350, 260, -900); c.rotation = Quaternion.Euler(28, 20, 0); yield return Shot("air_south");
-        c.position = new Vector3(-1700, 180, 300); c.rotation = Quaternion.Euler(22, 110, 0); yield return Shot("air_river");
-        c.position = new Vector3(-150, 60, -420); c.rotation = Quaternion.Euler(25, 10, 0); yield return Shot("low_centre");
-        var cn = Geo.World(57.7065706, 11.9672161); c.position = cn + new Vector3(10, Ground.At(cn.x, cn.z) + 22, -55); c.rotation = Quaternion.Euler(24, -10, 0); yield return Shot("brunnsparken_canal");
-        // tram curves at Järntorget, low and close
-        w.player.frozen = false; c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0);
-        w.GoTo(3); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
-        w.player.frozen = true; c.SetParent(null);
-        var jt = Geo.World(57.69975, 11.95320); float jg = Ground.At(jt.x, jt.z);
-        c.position = new Vector3(jt.x - 45, jg + 14, jt.z - 45); c.rotation = Quaternion.Euler(18, 45, 0); yield return Shot("jarntorget_curve");
-        c.position = new Vector3(jt.x + 45, jg + 14, jt.z + 35); c.rotation = Quaternion.Euler(18, 225, 0); yield return Shot("jarntorget_curve2");
-        // vehicles at Brunnsparken, street level after traffic has filled in
-        c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); w.player.frozen = false;
-        w.GoTo(0); yield return null; while (w.player.frozen) yield return null; yield return new WaitForSeconds(20);
-        w.player.frozen = true; c.localRotation = Quaternion.Euler(6, -30, 0); yield return Shot("vehicles_brunnsparken");
-        log.WriteLine($"after 20 s at Brunnsparken: transit {Transit.I.LiveCount}, cars {GbgWorld.I.GetComponent<Traffic>().Count}, fps {1 / Time.smoothDeltaTime:0}");
-        // fly over the route 40 corridor
-        w.GoTo(8); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(8);
-        w.player.frozen = true; c.SetParent(null);
-        var kv = Geo.World(57.6967, 11.9870); c.position = kv + new Vector3(-250, 160, -300); c.rotation = Quaternion.Euler(28, 40, 0); yield return Shot("air_korsvagen");
-        w.player.frozen = false; c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); c.localRotation = Quaternion.identity;
-        w.GoTo(9); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(8);
-        w.player.frozen = true; c.SetParent(null);
-        var ml = Geo.World(57.6589, 12.1165); c.position = ml + new Vector3(-300, 200, -350); c.rotation = Quaternion.Euler(30, 40, 0); yield return Shot("air_molnlycke");
+        var w = GbgWorld.I; while (!w.Ready) yield return null;
+        var tr = Transit.I;
+        // the title screen over the river, then start at Brunnsparken
+        yield return new WaitForSeconds(8); yield return Shot("title");
+        yield return new WaitForSeconds(6); yield return Shot("title2");
+        TitleScreen.I.Begin(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
+        yield return Shot("start_brunnsparken");
+        yield return View(w, "gotaplatsen", 565, -1085, 146, 1.7f, -6);
+        yield return View(w, "stadsteatern", 575, -1095, 95, 1.7f, -12);
+        yield return View(w, "gotaplatsen_high", 520, -1030, 146, 28, 18);
+        TitleScreen.I.Show(); yield return new WaitForSeconds(4); yield return Shot("pause_menu"); TitleScreen.I.Begin(-1); yield return new WaitForSeconds(1);
         log.WriteLine("done"); log.Close();
         Application.Quit();
     }
+
+    IEnumerator Ride(GbgWorld w, Transit tr, System.Func<(string mode, string line, string dest, Vector3 pos, int atStop), bool> want, float speed, float maxSeconds, string tag) {
+        float t0 = Time.time; tr.timeScale = 12; bool boarded = false;
+        while (Time.time - t0 < 120 && !boarded) {
+            var p = w.player.transform.position;
+            foreach (var v in tr.Live().ToList()) {
+                if (!want(v) || v.atStop < 0 || (v.pos - p).magnitude > 400) continue;
+                tr.timeScale = 1;
+                w.player.Teleport(GbgWorld.FindGround(v.pos + new Vector3(2.5f, 0, 0)), 0); yield return null; yield return null;
+                log.WriteLine($"{tag}: found {v.mode} {v.line} to {v.dest} at stop, player {(w.player.transform.position - v.pos).magnitude:0.0} m away, hint '{tr.Hint}'");
+                boarded = tr.TryBoard();
+                log.WriteLine($"{tag}: boarded {boarded}");
+                break;
+            }
+            yield return null;
+        }
+        if (!boarded) { tr.timeScale = 1; log.WriteLine($"{tag}: no vehicle boarded"); yield break; }
+        yield return new WaitForSeconds(2); yield return Shot(tag + "_aboard");
+        tr.timeScale = speed; float r0 = Time.time, next = 0; int shot = 0;
+        while (tr.IsRiding && Time.time - r0 < maxSeconds && tr.RideStop != "Mölnlycke resecentrum") {
+            if (Time.time - r0 >= next) {
+                next += 15; var p = w.player.transform.position;
+                log.WriteLine($"{tag} t={Time.time - r0:0}s pos {p.x:0},{p.y:0.0},{p.z:0} ground {Ground.At(p.x, p.z):0.0} '{tr.RideInfo}' tiles {w.Loaded} fps {1 / Time.smoothDeltaTime:0}");
+                if (shot < 3 && Time.time - r0 > 20 * (shot + 1)) { yield return Shot($"{tag}_ride{shot++}"); }
+            }
+            yield return null;
+        }
+        tr.timeScale = 1;
+        var e = w.player.transform.position;
+        log.WriteLine($"{tag}: ride ended (riding {tr.IsRiding}) at {e.x:0},{e.z:0}, street '{w.Street}', after {Time.time - r0:0}s");
+        tr.GetOff(); yield return new WaitForSeconds(3);
+        yield return Shot(tag + "_off");
+        log.WriteLine($"{tag}: off at {w.player.transform.position}, ground {Ground.At(w.player.transform.position.x, w.player.transform.position.z):0.0}");
+    }
+
+    IEnumerator View(GbgWorld w, string name, float x, float z, float yaw, float up, float down) {
+        w.player.frozen = false;
+        w.player.Teleport(new Vector3(x, Ground.Land(x, z) + 2, z), yaw);
+        float t0 = Time.time; yield return null;
+        while ((!w.IsLoaded(w.player.transform.position) || w.Busy) && Time.time - t0 < 60) yield return null;
+        yield return new WaitForSeconds(1.5f);
+        w.player.frozen = true;
+        w.player.Teleport(new Vector3(x, Ground.Land(x, z) + up, z), yaw);
+        w.player.cam.transform.localRotation = Quaternion.Euler(down, 0, 0);
+        log.WriteLine($"{name}: at {x},{z} land {Ground.Land(x, z):0.0}");
+        yield return Shot(name);
+        w.player.frozen = false;
+    }
+
     IEnumerator Shot(string name) {
         yield return new WaitForSeconds(.5f); yield return new WaitForEndOfFrame();
         ScreenCapture.CaptureScreenshot(Path.Combine(dir, name + ".png")); yield return null; yield return null;
