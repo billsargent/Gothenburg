@@ -13,7 +13,7 @@ from collections import defaultdict
 import osmium
 
 import gbgtile as G
-from config import CENTER_BBOX, ORIGIN_LATLON, OUT_DIR, RAW_DIR, TILE
+from config import CENTER_BBOX, CORRIDORS, ORIGIN_LATLON, OUT_DIR, RAW_DIR, TILE
 from sweref import to_sweref
 
 N0, E0 = to_sweref(*ORIGIN_LATLON)
@@ -230,6 +230,13 @@ def centroid(ring):
     return (cx / (3 * a), cz / (3 * a))
 
 
+def seg_dist(p, a, b):
+    dx, dz = b[0] - a[0], b[1] - a[1]
+    l2 = dx * dx + dz * dz
+    t = 0 if l2 == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2))
+    return math.hypot(a[0] + dx * t - p[0], a[1] + dz * t - p[1])
+
+
 def r2(pts):
     return [(round(x, 2), round(z, 2)) for x, z in pts]
 
@@ -240,6 +247,7 @@ def main():
     ap.add_argument("--src", default=os.path.join(RAW_DIR, "goteborg.osm.pbf"))
     ap.add_argument("--bbox", default=",".join(map(str, CENTER_BBOX)))
     ap.add_argument("--out", default=OUT_DIR)
+    ap.add_argument("--no-corridors", action="store_true", help="only the bbox, not config.CORRIDORS")
     a = ap.parse_args()
     s, w, n, e = (float(v) for v in a.bbox.split(","))
 
@@ -247,6 +255,16 @@ def main():
     i0, j0 = tile_of(min(c[0] for c in corners), min(c[1] for c in corners))
     i1, j1 = tile_of(max(c[0] for c in corners), max(c[1] for c in corners))
     wanted = {(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)}
+    for _, buf, line in ([] if a.no_corridors else CORRIDORS):
+        pts = [xz(*p) for p in line]
+        reach = buf + TILE * 0.71  # tile centre to corner
+        for i in range(tile_of(min(p[0] for p in pts) - reach, 0)[0], tile_of(max(p[0] for p in pts) + reach, 0)[0] + 1):
+            for j in range(tile_of(0, min(p[1] for p in pts) - reach)[1], tile_of(0, max(p[1] for p in pts) + reach)[1] + 1):
+                c = ((i + .5) * TILE, (j + .5) * TILE)
+                if any(seg_dist(c, p, q) < reach for p, q in zip(pts, pts[1:])):
+                    wanted.add((i, j))
+        for la, lo in line:  # widen the read window to the corridor
+            s, w, n, e = min(s, la - .012), min(w, lo - .02), max(n, la + .012), max(e, lo + .02)
     tiles = defaultdict(lambda: None)
 
     def T(key):
@@ -341,7 +359,16 @@ def main():
                                                 rings=[r2(r) for r in clipped if len(r) >= 3]))
                             stats["areas"] += 1
 
+    # heights: a 65 x 65 grid per tile from the elevation model (heights.py)
+    from heights import tile_heights
+    tile_heights(tiles, TILE, G.HN, G.AREA_KINDS.index("water"))
+
     os.makedirs(a.out, exist_ok=True)
+    for old in os.listdir(a.out):
+        if old.startswith("t_") and old.endswith(".bin"):
+            os.remove(os.path.join(a.out, old))
+            if os.path.exists(os.path.join(a.out, old + ".meta")):
+                os.remove(os.path.join(a.out, old + ".meta"))
     index = []
     for key, t in sorted((k, v) for k, v in tiles.items() if v):
         name = f"t_{key[0]}_{key[1]}.bin"

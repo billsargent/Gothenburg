@@ -29,10 +29,12 @@ def main():
     keep_nodes, keep_ways = set(), set()
     counts = [0, 0, 0]
     with osmium.BackReferenceWriter(a.out, ref_src=a.src, overwrite=True) as out:
-        fp = osmium.FileProcessor(a.src).with_locations("flex_mem").with_filter(osmium.filter.EmptyTagFilter())
+        # untagged ways stay in: canal and lake multipolygons are built from untagged outline ways,
+        # and dropping them silently loses the relation (Stora Hamnkanalen, Vallgraven)
+        fp = osmium.FileProcessor(a.src).with_locations("flex_mem")
         for o in fp:
             if o.is_node():
-                if inside(o.location):
+                if len(o.tags) and inside(o.location):
                     out.add(o)
                     keep_nodes.add(o.id)
                     counts[0] += 1
