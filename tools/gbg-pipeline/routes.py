@@ -25,8 +25,74 @@ from tile import xz
 MODES = {"tram": "tram", "light_rail": "tram", "bus": "bus", "trolleybus": "bus", "ferry": "ferry"}
 
 
-def chain(ways):
-    """Join ordered way geometries into one polyline, flipping ways to match their neighbours."""
+class Net:
+    """Road or track network from the tiles, for filling gaps where a route relation is missing a way."""
+    CAR = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential",
+           "living_street", "service", "other"}
+
+    def __init__(self, tram):
+        import glob
+        import heapq  # noqa: F401
+        import gbgtile as G
+        self.adj, self.pos, self.grid = {}, {}, {}
+        key = lambda p: (round(p[0] * 2), round(p[1] * 2))
+        for f in glob.glob(os.path.join(OUT_DIR, "t_*.bin")):
+            t = G.read(f)
+            lines = [r["pts"] for r in t.rails if G.RAIL_KINDS[r["kind"]] in ("tram", "light_rail")] if tram else                 [r["pts"] for r in t.roads if G.ROAD_KINDS[r["kind"]] in self.CAR]
+            for pts in lines:
+                for p, q in zip(pts, pts[1:]):
+                    a, b = key(p), key(q)
+                    d = math.dist(p, q)
+                    self.adj.setdefault(a, []).append((b, d))
+                    self.adj.setdefault(b, []).append((a, d))
+                    self.pos[a], self.pos[b] = p, q
+        for k, p in self.pos.items():
+            self.grid.setdefault((int(p[0] // 50), int(p[1] // 50)), []).append(k)
+
+    def near(self, p, reach=25):
+        best, bk = reach, None
+        for i in range(int(p[0] // 50) - 1, int(p[0] // 50) + 2):
+            for j in range(int(p[1] // 50) - 1, int(p[1] // 50) + 2):
+                for k in self.grid.get((i, j), ()):
+                    d = math.dist(p, self.pos[k])
+                    if d < best:
+                        best, bk = d, k
+        return bk
+
+    def path(self, p, q):
+        """Shortest path along the network from near p to near q, or None."""
+        import heapq
+        a, b = self.near(p), self.near(q)
+        if a is None or b is None:
+            return None
+        goal = self.pos[b]
+        limit = 3 * math.dist(p, q) + 200
+        dist, prev, heap = {a: 0.0}, {}, [(math.dist(self.pos[a], goal), 0.0, a)]
+        while heap:
+            _, d, k = heapq.heappop(heap)
+            if k == b:
+                out = [self.pos[k]]
+                while k in prev:
+                    k = prev[k]
+                    out.append(self.pos[k])
+                return out[::-1]
+            if d > dist.get(k, 1e18) or d > limit:
+                continue
+            for m, l in self.adj.get(k, ()):
+                nd = d + l
+                if nd < dist.get(m, 1e18):
+                    dist[m], prev[m] = nd, k
+                    heapq.heappush(heap, (nd + math.dist(self.pos[m], goal), nd, m))
+        return None
+
+
+NETS = {}
+
+
+def chain(ways, mode="bus"):
+    """Join ordered way geometries into one polyline, flipping ways to match their neighbours. Where the
+    relation is missing a way (the next way starts more than 30 m away), the gap is filled along the tiled
+    road or track network when that finds a path."""
     out, flags = [], []
     for k, (pts, br) in enumerate(ways):
         if len(pts) < 2:
@@ -44,6 +110,18 @@ def chain(ways):
         if math.dist(last, pts[-1]) < math.dist(last, pts[0]):
             pts = pts[::-1]
         start = 1 if math.dist(last, pts[0]) < 0.5 else 0
+        if math.dist(last, pts[0]) > 30 and mode in ("bus", "tram"):
+            if mode not in NETS:
+                NETS[mode] = Net(mode == "tram")
+            fill = NETS[mode].path(last, pts[0])
+            fl = sum(math.dist(p, q) for p, q in zip([last] + (fill or []), (fill or []) + [pts[0]]))
+            if fill and fl > 1.6 * math.dist(last, pts[0]) + 40:
+                fill = None  # a detour, not the missing piece: leave the straight join
+            if fill:
+                inner = [p for p in fill if math.dist(p, last) > 1 and math.dist(p, pts[0]) > 1]
+                out += inner
+                flags += [0] * len(inner)
+                print(f"  gap of {math.dist(last, pts[0]):.0f} m filled along the network ({fl:.0f} m)")
         out += pts[start:]
         flags += [br] * (len(pts) - start)
     return out, flags
@@ -112,7 +190,7 @@ def main():
         ways = [geo[w] for w in r["ways"] if w in geo]
         if len(ways) < 2:
             continue
-        shape, br = chain(ways)
+        shape, br = chain(ways, r["mode"])
         if len(shape) < 2:
             continue
         cum = [0.0]

@@ -259,7 +259,8 @@ public class Transit : MonoBehaviour {
         var cam = w.cam.transform;
         var mouse = UnityEngine.InputSystem.Mouse.current;
         if (mouse != null && Cursor.lockState == CursorLockMode.Locked) { var dl = mouse.delta.ReadValue() * .08f; rideYaw += dl.x; ridePitch = Mathf.Clamp(ridePitch - dl.y, -70, 70); }
-        cam.localPosition = new Vector3(-.82f, r.mode == "tram" ? 1.62f : 1.6f, r.mode == "tram" ? .35f : .5f); // seated by a window cam.localRotation = Quaternion.Euler(ridePitch, rideYaw, 0);
+        cam.localPosition = new Vector3(-.82f, r.mode == "tram" ? 1.74f : 1.72f, r.mode == "tram" ? .35f : .5f); // seated by a window
+        cam.localRotation = Quaternion.Euler(ridePitch, rideYaw, 0);
         if ((e && at >= 0) || at == r.stopD.Length - 1) Leave();
     }
 

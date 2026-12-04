@@ -84,7 +84,10 @@ public static class GbgSetup {
         gl.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); gl.renderQueue = 3000; gl.SetOverrideTag("RenderType", "Transparent");
         Save(gl, "glassroof");
         // vehicle windows you can see out of (and into)
-        var vw = new Material(gl); vw.SetColor("_BaseColor", new Color(.12f, .16f, .2f, .42f)); Save(vw, "vwindow");
+        var vw = new Material(gl); vw.SetColor("_BaseColor", new Color(.1f, .13f, .16f, .26f));
+        // a matt tint: with full reflections URP keeps the sky's reflection at full strength and the street outside looks foggy
+        vw.SetFloat("_Smoothness", .35f); vw.SetFloat("_EnvironmentReflections", 0); vw.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+        vw.SetFloat("_SpecularHighlights", 0); vw.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); Save(vw, "vwindow");
         AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/water.mat").SetFloat("_Wind", -1);
         // windows
         var ws = Shader.Find("City/Window");

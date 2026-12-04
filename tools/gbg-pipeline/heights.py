@@ -127,6 +127,99 @@ def city_sample(a, tr, x, z):
             + a[r0 + 1, c0] * (1 - fc) * fr + a[r0 + 1, c0 + 1] * fc * fr)
 
 
+def bridge_ends(tiles, out, water, gx, gz, step, under_clear=4.7):
+    """Deck heights at the ends of every bridge piece, stored with the piece (tile format v4).
+
+    OSM splits bridges into pieces, often right above whatever they cross. Each piece taking the ground at its
+    own ends would dip the deck to the road underneath at the split. Here the pieces are joined into whole
+    bridges: an end that meets a line on the ground (or nothing at all) is an abutment and takes the ground
+    height there; an end where only bridge pieces meet is mid-span and takes the abutments' heights weighted by
+    distance along the bridge, kept at least under_clear above the land below it.
+    """
+    import heapq
+    import gbgtile as G
+    from collections import defaultdict
+    nz, nx = out.shape
+    key = lambda p: (round(p[0] * 2), round(p[1] * 2))
+
+    def land(x, z):  # GbgTile.LandHeight on the global grid
+        fx = min(max((x - gx[0]) / step, 0), nx - 1.001)
+        fz = min(max((z - gz[0]) / step, 0), nz - 1.001)
+        a, b = int(fx), int(fz)
+        fx, fz = fx - a, fz - b
+        c = [(out[b, a], (1 - fx) * (1 - fz)), (out[b, a + 1], fx * (1 - fz)), (out[b + 1, a], (1 - fx) * fz), (out[b + 1, a + 1], fx * fz)]
+        dry = [(v, w) for v, w in c if v >= .2]
+        if sum(w for _, w in dry) > 1e-4:
+            return float(sum(v * w for v, w in dry) / sum(w for _, w in dry))
+        far = [(out[q, p], 1 / ((p - a - fx) ** 2 + (q - b - fz) ** 2 + .01)) for q in range(b - 1, b + 3) for p in range(a - 1, a + 3)
+               if 0 <= p < nx and 0 <= q < nz and out[q, p] >= .2]
+        c = far or c
+        return float(sum(v * w for v, w in c) / sum(w for _, w in c))
+
+    ground, pieces, traffic = set(), [], set()
+    for t in tiles.values():
+        if t is None:
+            continue
+        for r in list(t.roads) + list(t.rails):
+            if r["flags"] & G.F_TUNNEL or len(r["pts"]) < 2:
+                continue
+            if r["flags"] & G.F_BRIDGE:
+                pieces.append(r)
+            else:
+                ground |= {key(p) for p in r["pts"]}
+                if r in t.roads and G.ROAD_KINDS[r["kind"]] in ("footway", "path", "steps", "cycleway", "track"):
+                    continue
+                for p, q in zip(r["pts"], r["pts"][1:]):  # where roads and tracks run, by 8 m cell
+                    n = max(1, math.ceil(math.dist(p, q) / 4))
+                    for k in range(n + 1):
+                        traffic.add((int((p[0] + (q[0] - p[0]) * k / n) // 8), int((p[1] + (q[1] - p[1]) * k / n) // 8)))
+    adj, where = defaultdict(list), {}
+    for r in pieces:
+        k0, k1 = key(r["pts"][0]), key(r["pts"][-1])
+        ln = sum(math.dist(p, q) for p, q in zip(r["pts"], r["pts"][1:]))
+        adj[k0].append((k1, ln))
+        adj[k1].append((k0, ln))
+        where[k0], where[k1] = r["pts"][0], r["pts"][-1]
+    abut = {k for k in adj if k in ground or len(adj[k]) == 1}
+    height = {k: land(*where[k]) for k in abut}
+    # inverse graph distance from every abutment, within each bridge
+    acc = defaultdict(lambda: [0.0, 0.0])
+    near = {}  # distance along the bridge to the nearest abutment
+    for a in abut:
+        dist, heap = {a: 0.0}, [(0.0, a)]
+        while heap:
+            d, k = heapq.heappop(heap)
+            if d > dist.get(k, 1e18) or d > 3000:
+                continue
+            if k != a:
+                acc[k][0] += height[a] / d
+                acc[k][1] += 1 / d
+                near[k] = min(near.get(k, 1e18), d)
+                if k in abut:
+                    continue  # don't reach through another abutment
+            for m, ln in adj[k]:
+                nd = d + max(ln, .1)
+                if nd < dist.get(m, 1e18):
+                    dist[m] = nd
+                    heapq.heappush(heap, (nd, m))
+    mid = 0
+    for k in adj:
+        if k in abut:
+            continue
+        p = where[k]
+        h = acc[k][0] / acc[k][1] if acc[k][1] else land(*p)
+        i, j = int((p[0] - gx[0]) / step), int((p[1] - gz[0]) / step)
+        dry = 0 <= i < nx - 1 and 0 <= j < nz - 1 and not water[j:j + 2, i:i + 2].any()
+        over = any((int(p[0] // 8) + di, int(p[1] // 8) + dj) in traffic for di in (-1, 0, 1) for dj in (-1, 0, 1))
+        if dry and over:  # over a road or track: room for the traffic underneath, ramped at no more than 6 %
+            h = max(h, min(land(*p) + under_clear, h + .06 * near.get(k, 0)))
+        height[k] = h
+        mid += 1
+    for r in pieces:
+        r["deck"] = (height[key(r["pts"][0])], height[key(r["pts"][-1])])
+    print(f"bridges: {len(pieces)} pieces, {len(abut)} abutments, {mid} joints mid-span")
+
+
 def bridge_decks(tiles, gx, gz, step, nx, nz, min_len=120.0):
     """Cells within a few metres of a bridge longer than min_len."""
     import gbgtile as G
@@ -301,6 +394,7 @@ def tile_heights(tiles, tile_size, hn, water_kind):
             continue
         a0, b0 = (i - i0) * (hn - 1), (j - j0) * (hn - 1)
         t.heights = [float(v) for v in out[b0:b0 + hn, a0:a0 + hn].ravel()]
+    bridge_ends(tiles, out, water, gx, gz, step)
 
 
 # grade limits by kind: roads and tracks are built with cuttings and embankments, so the ground under them is

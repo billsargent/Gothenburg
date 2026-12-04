@@ -47,6 +47,10 @@ def layer(tags):
 
 def road_of(tags):
     hw = tags.get("highway")
+    # roads being rebuilt keep their kind: buses and trams are already routed over them in OSM, and around
+    # Hisingsbron and Bergslagsgatan the new streets are in use or open this winter
+    if hw == "construction" and ROAD_ALIAS.get(tags.get("construction"), tags.get("construction")) in G.ROAD_KINDS[1:10]:
+        hw = tags.get("construction")
     if not hw or hw in SKIP_HIGHWAY or tags.get("area") == "yes":
         return None
     kind = ROAD_ALIAS.get(hw, hw)
@@ -119,6 +123,11 @@ def building_of(tags):
         return None
     if tags.get("shop") == "mall":
         b = "mall"  # shopping centres get an indoor mall in Unity
+    if tags.get("amenity") == "shelter" or b == "shelter":
+        # bus and tram shelters are mapped as buildings; Unity builds them as glass and steel, not as a house
+        b = "shelter"
+        return dict(type=b, height=2.6, min_height=0.0, levels=1, roof=G.ROOF_KINDS.index("flat"), year=0,
+                    street=None, housenumber=None, name=tags.get("name"))
     levels = num(tags.get("building:levels"))
     h = num(tags.get("height"))
     roof_levels = num(tags.get("roof:levels"), 0)

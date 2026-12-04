@@ -16,16 +16,17 @@ public class BenchTmp : MonoBehaviour {
         Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
         var w = GbgWorld.I; while (!w.Ready) yield return null;
         var tr = Transit.I;
-        // a tram from Brunnsparken: the view from inside
-        w.GoTo(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
-        yield return Ride(w, tr, v => v.mode == "tram", 1, 25, "tram");
-        // spots the route audit flagged: junctions, twin carriageways, tunnel portals, canal streets, bridge decks
-        yield return View(w, "boras_carriageways", 6950, -4170, 108, 7, 12);
-        yield return View(w, "vkb_portal", 1722, -2035, -10, 6, 8);
-        yield return View(w, "chalmers_portal", 205, -1905, 90, 6, 10);
-        yield return View(w, "vanderotsvagen", 9560, -6915, 60, 3, 4);
-        yield return View(w, "stora_nygatan", 205, -300, 20, 3, 4);
-        yield return View(w, "brunnsparken_bridge", -30, -85, 0, 3, 4);
+        // the title screen over the river, then start at Brunnsparken
+        yield return new WaitForSeconds(8); yield return Shot("title");
+        yield return new WaitForSeconds(6); yield return Shot("title2");
+        TitleScreen.I.Begin(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
+        yield return Shot("start_brunnsparken");
+        yield return Ride(w, tr, v => v.mode == "tram", 1, 20, "tram");
+        yield return View(w, "shelter_jarntorget", -985, -785, 0, 2.2f, 8);
+        yield return View(w, "shelter_jarntorget2", -955, -735, 230, 1.7f, 4);
+        yield return View(w, "shelter_brunnsparken", -60, -10, 350, 2.2f, 6);
+        yield return View(w, "korsvagen", 950, -1200, 120, 3, 4);
+        TitleScreen.I.Show(); yield return new WaitForSeconds(4); yield return Shot("pause_menu"); TitleScreen.I.Begin(-1); yield return new WaitForSeconds(1);
         log.WriteLine("done"); log.Close();
         Application.Quit();
     }

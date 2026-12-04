@@ -6,7 +6,7 @@ using UnityEngine;
 /// Reader for the binary tiles written by tools/gbg-pipeline (layout documented in gbgtile.py).
 /// Coordinates are metres from Brunnsparken: x = east, z = north.
 public class GbgTile {
-    public const int Version = 3;
+    public const int Version = 4;
     public static readonly string[] RoadKinds = { "other", "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "pedestrian", "footway", "cycleway", "path", "steps", "track" };
     public static readonly string[] RailKinds = { "other", "tram", "rail", "light_rail", "subway", "narrow_gauge" };
     public static readonly string[] AreaKinds = { "other", "water", "park", "grass", "wood", "residential", "commercial", "industrial", "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock" };
@@ -14,8 +14,8 @@ public class GbgTile {
     public static readonly string[] StopKinds = { "other", "tram", "bus", "ferry", "rail" };
     public const int FBridge = 1, FTunnel = 2, FOneway = 4, FIndoor = 16, PIndoor = 1;
 
-    public class Road { public int kind, flags, layer, lanes; public float width; public string name; public Vector2[] pts; public string Kind => RoadKinds[kind]; }
-    public class Rail { public int kind, flags, layer; public string name; public Vector2[] pts; public string Kind => RailKinds[kind]; }
+    public class Road { public int kind, flags, layer, lanes; public float width; public string name; public float h0 = float.NaN, h1 = float.NaN; public Vector2[] pts; public string Kind => RoadKinds[kind]; }
+    public class Rail { public int kind, flags, layer; public string name; public float h0 = float.NaN, h1 = float.NaN; public Vector2[] pts; public string Kind => RailKinds[kind]; }
     public class Building { public string type, street, number, name; public float height, minHeight; public int levels, roof, year; public List<Vector2[]> rings; public string Roof => RoofKinds[roof]; }
     public class Area { public int kind; public string name; public List<Vector2[]> rings; public string Kind => AreaKinds[kind]; }
     public class Poi { public string kind, name; public Vector2 p; public int level, flags; public bool Indoor => (flags & PIndoor) != 0; }
@@ -89,6 +89,11 @@ public class GbgTile {
         for (int k = 0; k < t.heights.Length; k++) t.heights[k] = r.ReadInt16() / 100f;
         c = r.ReadUInt32();
         for (int k = 0; k < c; k++) t.pois.Add(new Poi { kind = S(r.ReadInt32()), name = S(r.ReadInt32()), p = new Vector2(r.ReadSingle(), r.ReadSingle()), level = r.ReadSByte(), flags = r.ReadByte() });
+        c = r.ReadUInt32();
+        for (int k = 0; k < c; k++) {
+            int cls = r.ReadByte(); int idx = (int)r.ReadUInt32(); float h0 = r.ReadSingle(), h1 = r.ReadSingle();
+            if (cls == 0) { t.roads[idx].h0 = h0; t.roads[idx].h1 = h1; } else { t.rails[idx].h0 = h0; t.rails[idx].h1 = h1; }
+        }
         if (r.BaseStream.Position != data.Length) throw new IOException("trailing bytes in tile");
         return t;
     }

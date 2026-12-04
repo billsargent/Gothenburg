@@ -15,12 +15,15 @@ All values little-endian. Coordinates are float32 metres from the world origin
             sample (a, b) sits at x = i*TILE + a*TILE/(n-1), z = j*TILE + b*TILE/(n-1)   (version 2+)
   pois    : u32 n, n * (i32 kind, i32 name, f32 x, f32 z, i8 level, u8 flags)   (version 3+)
             kind is "shop=clothes", "amenity=cafe" and so on; flags P_INDOOR = 1 (inside a mall)
+  decks   : u32 n, n * (u8 cls, u32 index, f32 h0, f32 h1)   (version 4+)
+            deck heights at the two ends of a bridge piece (cls 0 = roads[index], 1 = rails[index]), worked
+            out over the whole bridge, so a piece that ends mid-span is not pulled down to the road below
   line = u16 npts, npts * (f32 x, f32 z)
   poly = u16 nrings, nrings * line        # ring 0 is outer, rest are holes (unclosed)
 """
 import struct
 
-VERSION = 3
+VERSION = 4
 HN = 65  # height samples per side (8 m apart)
 
 ROAD_KINDS = ["other", "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
@@ -99,6 +102,10 @@ def write(path, t):
     w.p("I", len(t.pois))
     for q in t.pois:
         w.p("iiffbB", w.s(q["kind"]), w.s(q["name"]), q["x"], q["z"], q["level"], q["flags"])
+    decks = [(c, k, r["deck"]) for c, rs in ((0, t.roads), (1, t.rails)) for k, r in enumerate(rs) if r.get("deck")]
+    w.p("I", len(decks))
+    for c, k, (h0, h1) in decks:
+        w.p("BIff", c, k, h0, h1)
 
     head = [b"GBGT", struct.pack("<Hhh", VERSION, t.i, t.j), struct.pack("<I", len(w.strings))]
     for text in w.strings:
@@ -163,5 +170,8 @@ def read(path):
     for _ in range(r.p("I")[0]):
         k, nm, x, z, lv, fl = r.p("iiffbB")
         t.pois.append(dict(kind=S(k), name=S(nm), x=x, z=z, level=lv, flags=fl))
+    for _ in range(r.p("I")[0]):
+        c, k, h0, h1 = r.p("BIff")
+        (t.roads if c == 0 else t.rails)[k]["deck"] = (h0, h1)
     assert r.o == len(r.d), "trailing bytes"
     return t

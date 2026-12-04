@@ -23,8 +23,10 @@ The city is generated at runtime from binary tiles. The pipeline in `tools/gbg-p
   - Standing at a stop shows a departure board (Avgångar) with the next lines, destinations and minutes.
   - Press E at a stop to board, and E again at a stop to get off. The vehicle you ride keeps going beyond the loaded area. For example, take the X4 from Korsvägen to Mölnlycke resecentrum.
   - Trams and buses are hollow, with seats, grab poles and windows, so you see the street from your seat.
-- **Terrain under roads and tracks:** every road and track is laid into the ground with a grade limit for its kind (6.5 % for trams, 5 % for motorways, 14 % for residential streets). Lines that meet at a junction share its height, the two carriageways of a divided road or the two tracks of a line stay level with each other, and lines run down into a cutting at tunnel portals. `tools/gbg-pipeline/audit.py` lists what is still steep or misaligned.
+  - Stops have glass and steel shelters with a bench, where OSM maps one, open towards the street or track.
   - Cars drive the road graph around you.
+- **Terrain under roads and tracks:** every road and track is laid into the ground with a grade limit for its kind (6.5 % for trams, 5 % for motorways, 14 % for residential streets). Lines that meet at a junction share its height, the two carriageways of a divided road or the two tracks of a line stay level with each other, and lines run down into a cutting at tunnel portals. `tools/gbg-pipeline/audit.py` lists what is still steep or misaligned. Bridges get one deck height from end to end, so overpasses don't dip where OSM splits them.
+- **Title screen:** a slow flight over the river with a menu of places to start from. Esc brings it back as a pause menu.
 - **Next:** the real Västtrafik timetable (GTFS, needs a Trafiklab API key) and a far view of tiles beyond the load radius.
 
 ## Run
@@ -37,7 +39,8 @@ The city is generated at runtime from binary tiles. The pipeline in `tools/gbg-p
 | WASD | Move |
 | Shift | Run |
 | Space | Jump |
-| Mouse | Look (click to capture the mouse, Esc to free it) |
+| Mouse | Look (click to capture the mouse) |
+| Esc | Menu (pause, pick a place to start, quit) |
 | V | Toggle flying (Space up, Ctrl down) |
 | E | Board or leave a tram or bus at a stop; go into or out of a shop at its door |
 | 1–9, 0 | Jump to a landmark (0 is Mölnlycke) |

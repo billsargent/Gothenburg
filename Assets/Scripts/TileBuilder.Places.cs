@@ -142,7 +142,7 @@ public static partial class TileBuilder {
             bs.Add((r, Rect.MinMaxRect(x0, z0, x1, z1)));
         }
         bool InAny(Vector2 p) { foreach (var (r, box) in bs) if (box.Contains(p) && Geo.Inside(r, p)) return true; return false; }
-        var doors = new List<Vector2>(); var cand = new List<(float d, Vector2 p, Vector2 n)>();
+        var doors = new List<Vector2>(); var cand = new List<(float d, Vector2 p, Vector2 n, Vector2 a, Vector2 c)>();
         foreach (var q in t.pois) {
             if (placed.Contains(q) || q.name == null) continue;
             cand.Clear();
@@ -151,14 +151,17 @@ public static partial class TileBuilder {
                 for (int k = 0; k < r.Length; k++) {
                     Vector2 a = r[k], c = r[(k + 1) % r.Length]; float l = Vector2.Distance(a, c); if (l < 2.8f) continue;
                     var dd = (c - a) / l; float s = Mathf.Clamp(Vector2.Dot(q.p - a, dd), 1.4f, l - 1.4f);
-                    var p = a + dd * s; float d = Vector2.Distance(p, q.p); if (d < 25) cand.Add((d, p, new Vector2(dd.y, -dd.x)));
+                    var p = a + dd * s; float d = Vector2.Distance(p, q.p); if (d < 25) cand.Add((d, p, new Vector2(dd.y, -dd.x), a, c));
                 }
             }
             cand.Sort((x, y) => x.d.CompareTo(y.d));
-            foreach (var (_, p0, n) in cand) {
+            foreach (var (_, p0, n, ea, ec) in cand) {
                 var p = p0; var along = new Vector2(-n.y, n.x); bool ok = false;
                 for (int tries = 0; tries < 5 && !ok; tries++) {
                     p = p0 + along * (tries == 0 ? 0 : (tries % 2 == 1 ? 1 : -1) * 3.2f * ((tries + 1) / 2));
+                    // stay on this wall: sliding past its corner would leave the door standing in the street
+                    float el = Vector2.Distance(ea, ec), sp = Vector2.Dot(p - ea, (ec - ea) / el);
+                    if (sp < 1.4f || sp > el - 1.4f) continue;
                     ok = !InAny(p + n * 1.2f); // a party wall: another building stands right in front
                     if (ok) foreach (var dp in doors) if ((dp - p).sqrMagnitude < 3.0f * 3.0f) { ok = false; break; }
                 }

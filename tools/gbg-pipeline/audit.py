@@ -74,7 +74,7 @@ def densify(pts, step=5.0):
     return out
 
 
-def line_heights(w, pts, bridge, cap, pa=False, pb=False):
+def line_heights(w, pts, bridge, cap, pa=False, pb=False, deck=None):
     raw = [w.H(*p, land=True) for p in pts]
     if any(v is None for v in raw):
         return None
@@ -91,7 +91,7 @@ def line_heights(w, pts, bridge, cap, pa=False, pb=False):
         while q > 0 and arc[-1] - arc[q] < 25: q -= 1
         raw = raw[:q + 1] + [raw[q]] * (n - 1 - q)
     if bridge:
-        a, b = raw[0], raw[-1]
+        a, b = deck if deck else (raw[0], raw[-1])
         if a < 1:
             a = max(a, b)
         if b < 1:
@@ -188,11 +188,14 @@ def main():
 
     lines = []  # (kind, name, flags, pts, tile) for roads and rails
     water = {}
+    decks = {}  # bridge pieces: deck heights at their ends (tile v4)
     for key, t in w.tiles.items():
         for r in t.roads:
             lines.append(("road", G.ROAD_KINDS[r["kind"]], r.get("name"), r["flags"], r["pts"], r["width"], key))
+            decks[id(r["pts"])] = r.get("deck")
         for r in t.rails:
             lines.append(("rail", G.RAIL_KINDS[r["kind"]], r.get("name"), r["flags"], r["pts"], 3, key))
+            decks[id(r["pts"])] = r.get("deck")
         water[key] = [ar["rings"] for ar in t.areas if G.AREA_KINDS[ar["kind"]] == "water"]
 
     # tunnel ends, per tile (TileBuilder looks only within the tile it builds)
@@ -205,9 +208,10 @@ def main():
         if len(pts) < 2 or kind in SKIP or flags & G.F_TUNNEL:
             continue
         bridge = bool(flags & G.F_BRIDGE)
+        deck = decks.get(id(pts)) if bridge else None
         d = densify(pts)
         res = line_heights(w, d, bridge, CAP.get(kind, 0) if cls == "rail" else 0,
-                           not bridge and pkey(key, pts[0]) in portals, not bridge and pkey(key, pts[-1]) in portals)
+                           not bridge and pkey(key, pts[0]) in portals, not bridge and pkey(key, pts[-1]) in portals, deck)
         if res is None:
             continue
         h, arc, raw = res

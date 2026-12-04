@@ -64,6 +64,10 @@ public static partial class TileBuilder {
         var roads = new MeshBuf(); var bridges = new MeshBuf();
         var bridgeLines = new List<(Vector2[] pts, float w)>();
         var stamps = new List<(Vector2[] pts, float[] hs, float half)>(); // ground pressed flat under roads and tracks
+        bool OverSea(Vector2[] ps) { // any point of the line over sea-level water (canals, river, harbour)
+            foreach (var p in ps) { int x = (int)(p.x - org.x), z = (int)(p.y - org.y); if (x >= 0 && z >= 0 && x < 512 && z < 512 && water[z * 512 + x] == 1) return true; }
+            return false;
+        }
         var portals = new HashSet<(int, int)>(); // ends of tunnels: the lines that meet them run down into a cutting
         static (int, int) Key(Vector2 p) => (Mathf.RoundToInt(p.x * 2), Mathf.RoundToInt(p.y * 2));
         foreach (var r in t.roads) if ((r.flags & GbgTile.FTunnel) != 0 && r.pts.Length > 1) { portals.Add(Key(r.pts[0])); portals.Add(Key(r.pts[^1])); }
@@ -80,14 +84,16 @@ public static partial class TileBuilder {
             }
             bool bridge = (r.flags & GbgTile.FBridge) != 0;
             var buf = bridge ? bridges : roads;
-            var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, y + .04f, 0, portals.Contains(Key(r.pts[0])), portals.Contains(Key(r.pts[^1])));
+            var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, y + .04f, 0, portals.Contains(Key(r.pts[0])), portals.Contains(Key(r.pts[^1])), r.h0, r.h1);
             Ribbon(buf, mat, pts, r.width, hs, col, true);
             if (!bridge) stamps.Add((pts, Add(hs, -y - .07f), r.width * .5f));
+            if (portals.Contains(Key(r.pts[0]))) Portal(roads, pts[0], pts[0] - pts[1], hs[0] - y, r.width + .6f);
+            if (portals.Contains(Key(r.pts[^1]))) Portal(roads, pts[^1], pts[^1] - pts[^2], hs[^1] - y, r.width + .6f);
             if (k is not ("footway" or "path" or "steps" or "cycleway" or "track" or "pedestrian")) {
                 var p3 = new Vector3[pts.Length]; for (int q = 0; q < pts.Length; q++) p3[q] = new(pts[q].x, hs[q], pts[q].y);
                 res.lanes.Add(new Lane { pts = p3, kind = k, width = r.width, oneway = (r.flags & GbgTile.FOneway) != 0 });
             }
-            if (bridge) { bridgeLines.Add((r.pts, r.width)); BridgeSides(bridges, pts, r.width, hs); }
+            if (bridge) { bridgeLines.Add((r.pts, r.width)); BridgeSides(bridges, pts, r.width, hs, OverSea(pts)); }
             if (r.name != null && k is not ("footway" or "path" or "steps" or "cycleway" or "service" or "track")) for (int q = 0; q + 1 < r.pts.Length; q++) res.named.Add((r.pts[q], r.pts[q + 1], r.name));
             if (k is "primary" or "secondary" or "tertiary" or "unclassified" or "residential" && r.width >= 5.5f && (r.flags & GbgTile.FOneway) == 0) Dashes(buf, pts, hs, .006f);
         }
@@ -96,9 +102,11 @@ public static partial class TileBuilder {
             bool pa = portals.Contains(Key(r.pts[0])), pb = portals.Contains(Key(r.pts[^1]));
             bool tram = r.Kind == "tram", bridge = (r.flags & GbgTile.FBridge) != 0;
             var buf = bridge ? bridges : roads;
-            var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, .075f, tram ? .07f : .04f, pa, pb);
+            var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, .075f, tram ? .07f : .04f, pa, pb, r.h0, r.h1);
             Ribbon(buf, "ballast", pts, tram ? 2.6f : 3.4f, Add(hs, -.04f), Color.white, true);
             if (!bridge) stamps.Add((pts, Add(hs, -.1f), tram ? 1.6f : 2.0f));
+            if (pa) Portal(roads, pts[0], pts[0] - pts[1], hs[0], tram ? 3.4f : 4.4f);
+            if (pb) Portal(roads, pts[^1], pts[^1] - pts[^2], hs[^1], tram ? 3.4f : 4.4f);
             foreach (float off in new[] { -.7175f, .7175f }) Ribbon(buf, "rail", Offset(pts, off), .075f, Add(hs, .04f), Color.white, false);
         }
         yield return null; home = t;
@@ -124,7 +132,7 @@ public static partial class TileBuilder {
             if (b.type != "part" && parts.Count > 0) { bool hasPart = false; foreach (var p in parts) if (Geo.Inside(b.rings[0], p)) { hasPart = true; break; } if (hasPart) continue; }
             float gy = float.MaxValue; foreach (var p in b.rings[0]) gy = Mathf.Min(gy, Gl(p));
             bld.yOff = win.yOff = gy;
-            Building(bld, win, b);
+            if (b.type == "shelter") Shelter(bld, win, b, t); else Building(bld, win, b);
             if (++n % 400 == 0) { yield return null; home = t; }
         }
         yield return null;
@@ -179,7 +187,18 @@ public static partial class TileBuilder {
         for (int k = 0; k < Layers.Length; k++) layers[k] = Resources.Load<TerrainLayer>("TerrainLayers/" + Layers[k]);
         td.terrainLayers = layers;
         var am = new float[512, 512, Layers.Length];
-        for (int z = 0; z < 512; z++) for (int x = 0; x < 512; x++) am[z, x, paint[z * 512 + x]] = 1;
+        for (int z = 0; z < 512; z++) for (int x = 0; x < 512; x++) {
+            int k = z * 512 + x; byte l = paint[k];
+            // slopes: a cliff is rock, a steep bank is grass, unless a road or track was laid there
+            if (water[k] == 0 && wt[z * N + x] < .01f) {
+                float gx = (h[z, Mathf.Min(x + 1, 512)] - h[z, Mathf.Max(x - 1, 0)]) * .5f * TerrSpan;
+                float gz = (h[Mathf.Min(z + 1, 512), x] - h[Mathf.Max(z - 1, 0), x]) * .5f * TerrSpan;
+                float slope = Mathf.Sqrt(gx * gx + gz * gz);
+                if (slope > .9f) l = LRock;
+                else if (slope > .4f && l is LPave or LCobble or LGravel) l = LGrass;
+            }
+            am[z, x, l] = 1;
+        }
         td.SetAlphamaps(0, 0, am);
         var go = Terrain.CreateTerrainGameObject(td); go.name = "terrain"; go.transform.SetParent(parent, false); go.layer = GroundLayer;
         go.transform.position = new Vector3(org.x, TerrBase, org.y);
@@ -220,7 +239,7 @@ public static partial class TileBuilder {
     }
     /// Height of each point: ground plus 'lift'. A bridge runs straight between its two ends instead
     /// (an end that sits over water, where the way was cut at a tile edge, takes the other end's height).
-    static float[] LineHeights(Vector2[] pts, bool bridge, float lift, float maxGrade = 0, bool portalA = false, bool portalB = false) {
+    static float[] LineHeights(Vector2[] pts, bool bridge, float lift, float maxGrade = 0, bool portalA = false, bool portalB = false, float deckA = float.NaN, float deckB = float.NaN) {
         var h = new float[pts.Length];
         if (!bridge) {
             // ground profile smoothed along the line (about 30 m window), pinned to the true ground at the ends
@@ -245,7 +264,8 @@ public static partial class TileBuilder {
                 }
             return h;
         }
-        float a = Gl(pts[0]), b = Gl(pts[^1]);
+        // deck heights at the ends come from the pipeline, worked out over the whole bridge (tile format v4)
+        float a = float.IsNaN(deckA) ? Gl(pts[0]) : deckA, b = float.IsNaN(deckB) ? Gl(pts[^1]) : deckB;
         if (a < 1) a = Mathf.Max(a, b); if (b < 1) b = Mathf.Max(a, b);
         float total = 0; for (int k = 0; k + 1 < pts.Length; k++) total += Vector2.Distance(pts[k], pts[k + 1]);
         float s = 0;
@@ -259,6 +279,20 @@ public static partial class TileBuilder {
         }
         return h;
     }
+    /// Concrete headwall where a road or track goes into a tunnel: pillars and a lintel round a dark opening,
+    /// built up to the ground above the tunnel.
+    static void Portal(MeshBuf b, Vector2 p, Vector2 into, float y, float w) {
+        if (into.sqrMagnitude < 1e-6f) return;
+        into.Normalize(); var side = new Vector2(into.y, -into.x);
+        float clear = 5.2f, top = Mathf.Clamp(Mathf.Max(y + clear + .9f, Gl(p + into * 8) + .5f), y + clear + .9f, y + 16);
+        float pw = 1.0f, t = .9f; var face = -into; // the wall faces back along the line
+        Vector3 At(float s, float h, float d) => new(p.x + side.x * s + into.x * d, h, p.y + side.y * s + into.y * d);
+        Box(b, "concrete", At(-(w * .5f + pw * .5f), (y - .5f + top) * .5f, t * .5f), new Vector3(pw, top - y + .5f, t), face);
+        Box(b, "concrete", At(w * .5f + pw * .5f, (y - .5f + top) * .5f, t * .5f), new Vector3(pw, top - y + .5f, t), face);
+        Box(b, "concrete", At(0, (y + clear + top) * .5f, t * .5f), new Vector3(w, top - y - clear, t), face);
+        Box(b, "paint", At(0, y + clear * .5f, t + 1.5f), new Vector3(w + .2f, clear + .2f, .1f), face, new Color32(8, 9, 11, 255));
+    }
+
     static float[] Add(float[] h, float d) { var o = new float[h.Length]; for (int k = 0; k < h.Length; k++) o[k] = h[k] + d; return o; }
     static Vector2[] Offset(Vector2[] pts, float off) {
         int n = pts.Length; var o = new Vector2[n];
@@ -285,12 +319,12 @@ public static partial class TileBuilder {
             s += l;
         }
     }
-    static void BridgeSides(MeshBuf b, Vector2[] pts, float w, float[] ys) {
-        // short bridges are the old stone arches over the canals: granite sides that come down to the water at the
-        // ends and arch up in the middle. Longer ones are concrete with a flat underside.
+    static void BridgeSides(MeshBuf b, Vector2[] pts, float w, float[] ys, bool overSea) {
+        // short bridges over the canals and the river are the old stone arches: granite sides that come down to the
+        // water at the ends and arch up in the middle. Longer ones, and overpasses, are concrete with a flat underside.
         float total = 0; var arc = new float[pts.Length];
         for (int k = 1; k < pts.Length; k++) { total += Vector2.Distance(pts[k - 1], pts[k]); arc[k] = total; }
-        bool stone = total < 70;
+        bool stone = total < 70 && overSea;
         string mat = stone ? "stone" : "concrete";
         float Under(int k) {
             float deck = ys[k] - (stone ? .7f : 1.1f);
@@ -477,6 +511,62 @@ public static partial class TileBuilder {
             if (eave - y0 > 6 && rings.Count == 1) Parapet(bld, outer, eave, st);
         }
         if (y0 > 0) bld.Flat(st.wall, rings, y0, st.tint, false); // underside of overhangs and building:parts in the air
+    }
+
+    /// Bus and tram stop shelter: steel posts, glass on the back and ends, a thin dark roof and a bench, open on the
+    /// side that faces the nearest street or track.
+    static void Shelter(MeshBuf bld, MeshBuf win, GbgTile.Building bd, GbgTile t) {
+        var r = Geo.Oriented(bd.rings[0], true); int n = r.Length;
+        // the open side: among the long edges, the one whose middle is nearest a road or track
+        float maxL = 0; for (int k = 0; k < n; k++) maxL = Mathf.Max(maxL, (r[(k + 1) % n] - r[k]).magnitude);
+        int front = -1; float best = float.MaxValue;
+        for (int k = 0; k < n; k++) {
+            Vector2 a = r[k], b = r[(k + 1) % n]; if ((b - a).magnitude < .6f * maxL) continue;
+            var mid = (a + b) * .5f; float d = float.MaxValue;
+            foreach (var rd in t.roads) if (rd.kind is >= 1 and <= 10 && (rd.flags & GbgTile.FTunnel) == 0) d = Mathf.Min(d, LineDist(rd.pts, mid));
+            foreach (var rl in t.rails) if ((rl.flags & GbgTile.FTunnel) == 0) d = Mathf.Min(d, LineDist(rl.pts, mid));
+            if (d < best) { best = d; front = k; }
+        }
+        const float top = 2.45f, panelLo = .12f, panelHi = 2.2f;
+        var steel = new Color32(70, 74, 80, 255);
+        for (int k = 0; k < n; k++) {
+            Vector2 a = r[k], b = r[(k + 1) % n]; float l = (b - a).magnitude; if (l < .05f) continue;
+            // posts at the corners
+            Box(bld, "pole", new Vector3(a.x, top * .5f - .15f, a.y), new Vector3(.08f, top + .3f, .08f), b - a, steel);
+            if (k == front) continue;
+            var dir = (b - a) / l; var nrm = new Vector2(dir.y, -dir.x);
+            // glass both ways (seen from inside and out), a steel rail at the top and bottom of the panels
+            win.Wall("vwindow", a, b, panelLo, panelHi, 0, Color.white); win.Wall("vwindow", b, a, panelLo, panelHi, 0, Color.white);
+            var mid = (a + b) * .5f;
+            Box(bld, "pole", new Vector3(mid.x, panelHi + .03f, mid.y), new Vector3(l, .06f, .05f), nrm, steel);
+            Box(bld, "pole", new Vector3(mid.x, panelLo - .03f, mid.y), new Vector3(l, .06f, .05f), nrm, steel);
+            for (int m = 1; m < Mathf.RoundToInt(l / 1.4f); m++) { var p = a + dir * (l * m / Mathf.RoundToInt(l / 1.4f)); Box(bld, "pole", new Vector3(p.x, (panelLo + panelHi) * .5f, p.y), new Vector3(.05f, panelHi - panelLo, .05f), nrm, steel); }
+        }
+        // roof: a thin slab with dark edges, a little proud of the posts
+        var roof = Geo.Inset(r, -.12f) ?? r; var rings = new List<Vector2[]> { roof };
+        bld.Flat("roofflat", rings, top + .08f, new Color32(80, 84, 90, 255));
+        bld.Flat("roofflat", rings, top, new Color32(120, 124, 128, 255), false);
+        for (int k = 0; k < roof.Length; k++) bld.Wall("pole", roof[k], roof[(k + 1) % roof.Length], top, top + .08f, 0, steel);
+        // bench along the back (the edge opposite the open side)
+        if (front >= 0) {
+            Vector2 fa = r[front], fb = r[(front + 1) % n]; var dir = (fb - fa).normalized; var inward = new Vector2(-dir.y, dir.x);
+            float depth = 0; foreach (var p in r) depth = Mathf.Max(depth, Vector2.Dot(p - fa, inward));
+            float l = (fb - fa).magnitude, bl = Mathf.Min(l - .6f, 2.4f);
+            if (depth > .9f && bl > .6f) {
+                var c = (fa + fb) * .5f + inward * (depth - .32f);
+                Box(bld, "pole", new Vector3(c.x, .44f, c.y), new Vector3(bl, .05f, .38f), inward, steel);
+                foreach (float s in new[] { -.42f, .42f }) { var p = c + dir * (bl * s); Box(bld, "pole", new Vector3(p.x, .21f, p.y), new Vector3(.05f, .42f, .3f), inward, steel); }
+            }
+        }
+    }
+
+    static float LineDist(Vector2[] pts, Vector2 q) {
+        float d = float.MaxValue;
+        for (int k = 0; k + 1 < pts.Length; k++) {
+            Vector2 a = pts[k], ab = pts[k + 1] - a; float s = Mathf.Clamp01(Vector2.Dot(q - a, ab) / Mathf.Max(ab.sqrMagnitude, 1e-6f));
+            d = Mathf.Min(d, (a + ab * s - q).sqrMagnitude);
+        }
+        return Mathf.Sqrt(d);
     }
 
     /// Open shelter (tram stop canopies, carports, fuel stations): a thin roof slab on posts, nothing underneath.

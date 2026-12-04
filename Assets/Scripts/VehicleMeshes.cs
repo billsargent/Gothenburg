@@ -94,7 +94,7 @@ public static class VehicleMeshes {
             foreach (float sx in new[] { -1f, 1f }) {
                 float x = sx * (hw - .55f);
                 Box(b, "vehicle", new Vector3(x, floorY + .45f, z), new Vector3(.9f, .1f, .45f), Seat);
-                Box(b, "vehicle", new Vector3(x, floorY + .8f, z - .22f), new Vector3(.9f, .65f, .08f), Seat);
+                Box(b, "vehicle", new Vector3(x, floorY + .74f, z - .22f), new Vector3(.9f, .52f, .08f), Seat);
                 Box(b, "vehicle", new Vector3(x, floorY + .2f, z), new Vector3(.5f, .4f, .3f), FloorGrey);
                 if (r % 2 == 0) Box(b, "vehicle", new Vector3(sx * (hw - 1.05f), (floorY + roof) * .5f, z + .3f), new Vector3(.04f, roof - floorY, .04f), Grab);
             }
