@@ -259,6 +259,7 @@ def water_levels(water, h):
     from collections import deque
     nz, nx = water.shape
     level = np.zeros(water.shape, np.float32)
+    bodies = []
     seen = np.zeros(water.shape, bool)
     for z0, x0 in zip(*np.nonzero(water)):
         if seen[z0, x0]:
@@ -276,6 +277,31 @@ def water_levels(water, h):
         zs, xs = np.array(cells).T
         lv = float(np.median(h[zs, xs]))
         level[zs, xs] = lv if lv >= 12 else 0.0
+        if lv >= 12:
+            bodies.append((zs, xs))
+    return level, bodies
+
+
+def clamp_levels(level, bodies, water, land):
+    """Water cannot stand above its shore. Covered reservoirs and ponds on hills read the structure's or the
+    trees' height in the coarse model; hold each lake to the low tenth of the land around it."""
+    nz, nx = water.shape
+    n = 0
+    for zs, xs in bodies:
+        rim = set()
+        for z, x in zip(zs, xs):
+            for dz, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                a, b = z + dz, x + dx
+                if 0 <= a < nz and 0 <= b < nx and not water[a, b]:
+                    rim.add((a, b))
+        if not rim:
+            continue
+        rz, rx = np.array(list(rim)).T
+        top = float(np.percentile(land[rz, rx], 10))
+        if level[zs[0], xs[0]] > top:
+            level[zs, xs] = top
+            n += 1
+    print(f"lakes: {len(bodies)}, {n} lowered to their shore")
     return level
 
 
@@ -341,7 +367,7 @@ def tile_heights(tiles, tile_size, hn, water_kind):
     # one level per connected body of water, from the median of the model over it: cell by cell the coarse model
     # reads buildings and bridges beside the canals (up to ~13 m at Kungsportsplatsen). Canals and the river come
     # out near sea level; real lakes in the kommun sit well above 12 m.
-    level = water_levels(water, h)
+    level, bodies = water_levels(water, h)
 
     # the shore level spreads inland with the distance, so a lake's shore is capped from the lake's level
     dist = _distance(water, step, 400)
@@ -378,15 +404,39 @@ def tile_heights(tiles, tile_size, hn, water_kind):
         a0, b0 = (i - i0) * (hn - 1), (j - j0) * (hn - 1)
         X, Z = np.meshgrid(gx[a0:a0 + hn], gz[b0:b0 + hn])
         v = city_sample(a, tr, X, Z)
-        city[b0:b0 + hn, a0:a0 + hn] = v
+        old = city[b0:b0 + hn, a0:a0 + hn]  # tiles share their edge rows: no data here must not erase the neighbour's
+        city[b0:b0 + hn, a0:a0 + hn] = np.where(np.isfinite(v), v, old)
+        # two cells past the tile (inside the download's margin), where no neighbour tile fills them, so the
+        # blend below stays on the city model up to the edge of the tiled area
+        e0, e1, f0, f1 = max(a0 - 2, 0), min(a0 + hn + 2, nx), max(b0 - 2, 0), min(b0 + hn + 2, nz)
+        X, Z = np.meshgrid(gx[e0:e1], gz[f0:f1])
+        ve = city_sample(a, tr, X, Z)
+        old = city[f0:f1, e0:e1]
+        city[f0:f1, e0:e1] = np.where(np.isnan(old) & np.isfinite(ve), ve, old)
         got += int(np.isfinite(v).any())
     valid = np.isfinite(city) & ~water
+    # outside the municipality the other source can sit tens of metres off the city's model (forest canopy, coarse
+    # cells), which leaves a cliff along the boundary. Carry the difference out from the boundary, fading over
+    # ~150 m, so the two meet.
+    def wide(a):
+        for _ in range(3):
+            for ax in (0, 1):
+                p = np.pad(a, [(8, 8) if k == ax else (0, 0) for k in (0, 1)], mode="edge")
+                c = np.cumsum(p, axis=ax, dtype=np.float64)
+                c = np.concatenate([np.zeros_like(np.take(c, [0], axis=ax)), c], axis=ax)
+                a = ((np.take(c, range(17, 17 + a.shape[ax]), axis=ax) - np.take(c, range(0, a.shape[ax]), axis=ax)) / 17).astype(np.float32)
+        return a
+    if valid.any() and (~valid & ~water).any():
+        cov = wide(valid.astype(np.float32))
+        delta = wide(np.where(valid, np.nan_to_num(city) - land, 0).astype(np.float32)) / np.maximum(cov, 1e-4)
+        land = np.where(valid | water, land, land + delta * np.clip(cov * 4, 0, 1))
     w = np.clip(blur(valid.astype(np.float32)) * 1.5 - .25, 0, 1) * valid
     land = np.where(valid, w * np.nan_to_num(city) + (1 - w) * land, land)
     land = np.maximum(land, 0.3)
     print(f"city elevation model: {got} tiles with data")
+    level = clamp_levels(level, bodies, water, land)
     land = fill_pits(land, water, level)
-    land, line_h = burn_lines(land, water, gx, gz, step, tiles)
+    land, line_h = burn_lines(land, water, gx, gz, step, tiles, soft=~valid & ~water)
     out = np.where(water, level, land)
     # under the long bridges (Hisingsbron, Götaälvbron, Älvsborgsbron, the motorway viaducts) the coarse model
     # holds the deck, which is the best height there is for the bridge to follow; the canal bridges are short
@@ -407,6 +457,7 @@ def tile_heights(tiles, tile_size, hn, water_kind):
 ROAD_GRADE = {"motorway": .05, "trunk": .06, "primary": .08, "secondary": .09, "tertiary": .10, "unclassified": .12,
               "residential": .14, "living_street": .14, "service": .15}
 RAIL_GRADE = {"rail": .035, "tram": .065, "light_rail": .065, "narrow_gauge": .05}
+PATH_GRADE = .15  # footways and paths, where they are laid in (see burn_lines)
 RANK = {"motorway": 6, "trunk": 5, "rail": 4.6, "tram": 4.4, "light_rail": 4.4, "primary": 4, "secondary": 3,
         "tertiary": 2.5, "unclassified": 2, "residential": 1.5, "living_street": 1.5, "service": 1}
 
@@ -447,7 +498,7 @@ def chain_lines(lines):
     return out
 
 
-def burn_lines(land, water, gx, gz, step, tiles, passes=3):
+def burn_lines(land, water, gx, gz, step, tiles, passes=3, soft=None):
     """Lay every road and track into the ground with a limited grade.
 
     Along each line the ground is opened (bumps narrower than ~25 m removed: outside the city's ground model the
@@ -471,6 +522,33 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
             if k in RAIL_GRADE and not r["flags"] & G.F_TUNNEL:
                 lines.append((RAIL_GRADE[k], RANK.get(k, 4), 2.0, r["pts"], [bool(r["flags"] & G.F_BRIDGE)] * (len(r["pts"]) - 1)))
 
+    # footways and paths are laid in too where they need it: outside the city's ground model (where the terrain
+    # source is the forest canopy) and on and next to footbridges (so the bridge's two ends meet the ground at a
+    # walkable slope instead of whatever the ground does at each end)
+    path_kinds = ("footway", "path", "cycleway", "track", "bridleway")
+    pbridge = set()
+    for t in tiles.values():
+        if t is None:
+            continue
+        for r in t.roads:
+            if G.ROAD_KINDS[r["kind"]] in path_kinds and r["flags"] & G.F_BRIDGE and not r["flags"] & G.F_TUNNEL:
+                pbridge |= {(round(p[0] * 2), round(p[1] * 2)) for p in (r["pts"][0], r["pts"][-1])}
+    npath = 0
+    for t in tiles.values():
+        if t is None:
+            continue
+        for r in t.roads:
+            if G.ROAD_KINDS[r["kind"]] not in path_kinds or r["flags"] & G.F_TUNNEL or len(r["pts"]) < 2:
+                continue
+            want = bool(r["flags"] & G.F_BRIDGE) or any((round(p[0] * 2), round(p[1] * 2)) in pbridge for p in (r["pts"][0], r["pts"][-1]))
+            if not want and soft is not None:
+                ij = [(int((p[0] - x0) / step + .5), int((p[1] - z0) / step + .5)) for p in r["pts"]]
+                ins = [soft[j, i] for i, j in ij if 0 <= i < nx and 0 <= j < nz]
+                want = bool(ins) and sum(ins) * 2 > len(ins)
+            if want:
+                lines.append((PATH_GRADE, .5, max(r["width"] * .5, 1.0), r["pts"], [bool(r["flags"] & G.F_BRIDGE)] * (len(r["pts"]) - 1)))
+                npath += 1
+    print(f"  {npath} footways and paths laid in")
     lines = chain_lines(lines)
     portal = set()  # tunnel ends: the line running into one is in a cutting, under whatever crosses above the portal
     for t in tiles.values():
@@ -658,7 +736,7 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3):
                 X, Z = np.meshgrid(gx[a0:a1], gz[b0:b1])
                 d = np.hypot(X - P[k, 0], Z - P[k, 1])
                 w = np.clip(1 - (d - half - 4) / (reach - half - 4), 0, 1).astype(np.float32)
-                sc = np.where(w >= .999, 10 + rank + boost[k], w * rank)  # a line's own corridor beats any other line's blend zone
+                sc = np.where(w >= .999, 10 + rank + boost[k] - .005 * d, w * rank)  # a line's own corridor beats any other line's blend zone; between twins the nearer line
                 own = sc > best[b0:b1, a0:a1]
                 best[b0:b1, a0:a1] = np.where(own, sc, best[b0:b1, a0:a1])
                 tgt[b0:b1, a0:a1] = np.where(own, h[k], tgt[b0:b1, a0:a1])

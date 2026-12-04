@@ -146,6 +146,10 @@ public static partial class TileBuilder {
             else Building(bld, win, b, b.name ?? (partOf.TryGetValue(b, out var pn) ? pn : null), focus);
             if (sw.ElapsedMilliseconds > 6) { Clock(sw, "s4"); yield return null; sw.Restart(); home = t; }
         }
+        foreach (var b in DefaultShelters(t)) {
+            float gy = float.MaxValue; foreach (var p in b.rings[0]) gy = Mathf.Min(gy, Gl(p));
+            bld.yOff = win.yOff = gy; Shelter(bld, win, b, t);
+        }
         Clock(sw, "s5"); yield return null; sw.Restart();
         while (!job.IsCompleted) yield return null;
         if (job.Exception != null) throw job.Exception;
@@ -429,7 +433,7 @@ public static partial class TileBuilder {
                         // then the wall face down to the bed
                         a0 -= water * .6f; a1 -= water * .6f;
                         b.Quad("stone", new(a0.x, g0, a0.y), new(w0.x, g0, w0.y), new(w1.x, g1, w1.y), new(a1.x, g1, a1.y), a0, w0, w1, a1, new Color32(205, 205, 200, 255));
-                        b.Quad("stone", new(w1.x, BedY, w1.y), new(w1.x, g1, w1.y), new(w0.x, g0, w0.y), new(w0.x, BedY, w0.y), new(0, BedY), new(0, g1), new(Vector2.Distance(w0, w1), g0), new(Vector2.Distance(w0, w1), BedY), Color.white);
+                        b.Quad("stone", new(w1.x, BedY, w1.y), new(w1.x, g1, w1.y), new(w0.x, g0, w0.y), new(w0.x, BedY, w0.y), new(0, BedY), new(0, g1), new(Vector2.Distance(w0, w1), g0), new(Vector2.Distance(w0, w1), BedY), new Color32(172, 170, 166, 255));
                         // the kerb's land-side face (20 cm)
                         b.Quad("stone", new(a0.x, g0 - .35f, a0.y), new(a0.x, g0, a0.y), new(a1.x, g1, a1.y), new(a1.x, g1 - .35f, a1.y), new(0, 0), new(0, .35f), new(1, .35f), new(1, 0), new Color32(205, 205, 200, 255));
                         // iron railing on the coping, as along the canals; open where a bridge meets the quay
@@ -574,12 +578,12 @@ public static partial class TileBuilder {
     class Mark { public string wall = "brickyellow"; public Color32 tint; public float height, windowH, windowW, windowSpacing, sill; public bool noWindows; public string plinth; public int extra; }
     static Mark Landmark(string name) => name switch {
         // Konstmuseet (1923): warm yellow-brown brick, a tall arcade over a broad stair, almost no windows
-        "Göteborgs konstmuseum" => new Mark { tint = new Color32(128, 118, 122, 255), height = 21, noWindows = true, extra = 1 },
-        "Göteborgs konsthall" => new Mark { tint = new Color32(128, 118, 122, 255), height = 13, noWindows = true },
+        "Göteborgs konstmuseum" => new Mark { tint = new Color32(160, 136, 104, 255), height = 21, noWindows = true, extra = 1 },
+        "Göteborgs konsthall" => new Mark { tint = new Color32(160, 136, 104, 255), height = 13, noWindows = true },
         // Stadsteatern (1934): light render, a row of columns towards the square, tall windows
         "Göteborgs Stadsteater" => new Mark { wall = "plaster", tint = new Color32(228, 220, 202, 255), height = 19, plinth = "stone", windowH = 3.2f, windowW = 1.3f, windowSpacing = 3.4f, sill = 1.2f, extra = 2 },
         // Konserthuset (1935): pale brick with tall, narrow windows
-        "Göteborgs Konserthus" => new Mark { tint = new Color32(140, 128, 128, 255), height = 17, windowH = 3.6f, windowW = .9f, windowSpacing = 2.2f, sill = 1.4f },
+        "Göteborgs Konserthus" => new Mark { tint = new Color32(170, 150, 118, 255), height = 17, windowH = 3.6f, windowW = .9f, windowSpacing = 2.2f, sill = 1.4f },
         _ => null
     };
 
@@ -668,12 +672,23 @@ public static partial class TileBuilder {
         var bronze = big ? new Color32(78, 118, 104, 255) : new Color32(92, 84, 70, 255); // Poseidon's green patina
         float y0 = g + plinth + .16f;
         void Part(float x, float y, float z, float sx, float sy, float sz) { var p = q.p + rt * (x * H) + f * (z * H); Box(b, "paint", new Vector3(p.x, y0 + y * H, p.y), new Vector3(sx * H, sy * H, sz * H), f, bronze); }
-        Part(-.065f, .235f, 0, .1f, .47f, .11f); Part(.065f, .235f, 0, .1f, .47f, .11f);      // legs
-        Part(0, .55f, 0, .25f, .17f, .14f); Part(0, .7f, .005f, .29f, .17f, .15f);           // hips and chest
-        Part(0, .81f, 0, .06f, .05f, .06f); Part(0, .885f, .005f, .1f, .12f, .11f);          // neck and head
-        Part(-.175f, .61f, 0, .07f, .34f, .08f);                                             // left arm down
-        if (big) { Part(.2f, .76f, .02f, .16f, .07f, .08f); Part(.29f, .88f, .03f, .07f, .2f, .08f); Part(.29f, 1.0f, .03f, .05f, .08f, .2f); } // right arm up, holding a fish
-        else Part(.175f, .61f, 0, .07f, .34f, .08f);
+        // a standing nude: feet, calves and thighs a little apart, a narrow waist under a broad chest and shoulders
+        foreach (float sd in new[] { -1f, 1f }) {
+            Part(sd * .06f, .015f, .03f, .08f, .03f, .15f);                    // foot
+            Part(sd * .06f, .14f, 0, .075f, .22f, .085f);                      // calf
+            Part(sd * .065f, .37f, .005f, .1f, .25f, .11f);                    // thigh
+        }
+        Part(0, .53f, 0, .23f, .1f, .13f); Part(0, .61f, .005f, .2f, .08f, .12f);   // hips, waist
+        Part(0, .71f, .01f, .3f, .13f, .16f); Part(0, .785f, 0, .37f, .05f, .14f);  // chest, shoulders
+        Part(0, .83f, .005f, .065f, .05f, .065f); Part(0, .89f, .015f, .1f, .11f, .11f); // neck, head
+        if (big) Part(0, .845f, .07f, .08f, .06f, .04f);                                // beard
+        Part(-.2f, .7f, 0, .075f, .16f, .085f); Part(-.205f, .56f, .02f, .065f, .15f, .075f); Part(-.205f, .47f, .03f, .06f, .05f, .06f); // left arm down
+        if (big) {
+            // right arm raised forward, the fish held up in the hand
+            Part(.22f, .76f, .04f, .14f, .07f, .085f); Part(.28f, .86f, .08f, .07f, .17f, .075f);
+            Part(.29f, .96f, .1f, .06f, .05f, .06f); Part(.29f, 1.02f, .1f, .05f, .07f, .26f); Part(.29f, 1.03f, -.05f, .02f, .1f, .07f);
+        }
+        else { Part(.2f, .7f, 0, .075f, .16f, .085f); Part(.205f, .56f, .02f, .065f, .15f, .075f); }
     }
 
     /// Bus and tram stop shelter: steel posts, glass on the back and ends, a thin dark roof and a bench, open on the
@@ -721,6 +736,42 @@ public static partial class TileBuilder {
                 foreach (float s in new[] { -.42f, .42f }) { var p = c + dir * (bl * s); Box(bld, "pole", new Vector3(p.x, .21f, p.y), new Vector3(.05f, .42f, .3f), inward, steel); }
             }
         }
+    }
+
+    /// Most tram and bus stops in the city have a glass shelter even where none is mapped: put a standard one
+    /// (3.6 x 1.5 m) behind the stop pole, unless a shelter is mapped nearby or the spot is taken by a building,
+    /// a road or the water.
+    static List<GbgTile.Building> DefaultShelters(GbgTile t) {
+        var res = new List<GbgTile.Building>(); var mapped = new List<Vector2>();
+        foreach (var b in t.buildings) if (b.type == "shelter" && b.rings.Count > 0) mapped.Add(Geo.Centroid(b.rings[0]));
+        foreach (var s in t.stops) {
+            if (s.Kind is not ("tram" or "bus")) continue;
+            bool near = false; foreach (var m in mapped) if ((m - s.p).sqrMagnitude < 30 * 30) { near = true; break; }
+            if (near) continue;
+            float best = 1e9f; Vector2 dir = Vector2.right; float w = 3;
+            void Look(Vector2[] pts, float width) { for (int k = 0; k + 1 < pts.Length; k++) { float dd = Geo.SegDist(s.p, pts[k], pts[k + 1]); if (dd < best) { best = dd; dir = (pts[k + 1] - pts[k]).normalized; w = width; } } }
+            if (s.Kind == "tram") foreach (var r in t.rails) Look(r.pts, 2.6f); else foreach (var r in t.roads) if (r.Kind is not ("footway" or "path" or "cycleway" or "steps")) Look(r.pts, r.width);
+            if (best > 25) continue; // no street to stand beside
+            var right = new Vector2(dir.y, -dir.x);
+            var c = s.p + right * (w * .5f + 1.6f + 1.4f) - dir * 2.6f; // behind the pole and a little before it
+            Vector2 hx = dir * 1.8f, hz = right * .75f;
+            var ring = new[] { c - hx - hz, c + hx - hz, c + hx + hz, c - hx + hz };
+            bool ok = Gl(c) > .2f && Ground.At(c.x, c.y) - Gl(c) < .5f;
+            foreach (var r in t.roads) {
+                if (!ok) break; if (r.Kind is "footway" or "path" or "cycleway" or "steps" or "pedestrian" or "track") continue;
+                foreach (var q in ring) if (LineDist(r.pts, q) < r.width * .5f + .3f) { ok = false; break; }
+            }
+            foreach (var r in t.rails) { if (!ok) break; foreach (var q in ring) if (LineDist(r.pts, q) < 1.8f) { ok = false; break; } }
+            foreach (var b in t.buildings) {
+                if (!ok) break; if (b.rings.Count == 0 || b.rings[0].Length < 3) continue;
+                foreach (var q in ring) if (Geo.Inside(b.rings[0], q)) { ok = false; break; }
+                if (ok && Geo.Inside(ring, Geo.Centroid(b.rings[0]))) ok = false;
+            }
+            foreach (var o in res) if ((Geo.Centroid(o.rings[0]) - c).sqrMagnitude < 12 * 12) ok = false;
+            if (!ok) continue;
+            res.Add(new GbgTile.Building { type = "shelter", height = 2.6f, rings = new List<Vector2[]> { ring } });
+        }
+        return res;
     }
 
     static float LineDist(Vector2[] pts, Vector2 q) {
