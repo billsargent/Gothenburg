@@ -19,6 +19,7 @@ from config import KOMMUN_BBOX, ORIGIN_LATLON, RAW_DIR
 from sweref import to_sweref, to_wgs84
 
 Z = 13
+RELIEF = 0.7  # share of the model's relief above the shore that is kept
 URL = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"
 DIR = os.path.join(RAW_DIR, "terrain", str(Z))
 N0, E0 = to_sweref(*ORIGIN_LATLON)
@@ -83,6 +84,49 @@ class Dem:
                 + h[iy + 1, ix] * (1 - fx) * fy + h[iy + 1, ix + 1] * fx * fy)
 
 
+# ---------------------------------------------------------------- Goeteborgs Stad elevation model
+# Laser-scanned ground model from 2022 (0.5 m, RH2000), CC0, served by the city's open WCS. It covers the
+# municipality only; outside it (Moelnlycke) the Terrain Tiles above are used. Fetched per 512 m tile at
+# about 4 m, reprojected by the server to SWEREF 99 TM.
+CITY_WCS = ("https://opengeodata.goteborg.se/services/hojdmodell/wcs/v2?service=WCS&version=2.0.1&request=GetCoverage"
+            "&coverageId=hojdmodell-v2__hojdgrid&format=image/tiff"
+            "&subsettingCrs=http://www.opengis.net/def/crs/EPSG/0/3006&outputCrs=http://www.opengis.net/def/crs/EPSG/0/3006"
+            "&subset=E({e0},{e1})&subset=N({n0},{n1})&SCALEFACTOR=0.125")
+CITY_DIR = os.path.join(RAW_DIR, "citydem")
+
+
+def city_tile(i, j, tile_size):
+    """(heights array with NaN for no data, transform) for one tile, downloading it once."""
+    os.makedirs(CITY_DIR, exist_ok=True)
+    p = os.path.join(CITY_DIR, f"t_{i}_{j}.tif")
+    if not os.path.exists(p):
+        m = 16  # margin so samples on the tile edge have neighbours
+        e0, n0 = E0 + i * tile_size - m, N0 + j * tile_size - m
+        url = CITY_WCS.format(e0=e0, e1=e0 + tile_size + 2 * m, n0=n0, n1=n0 + tile_size + 2 * m)
+        data = urllib.request.urlopen(url, timeout=120).read()
+        if data[:2] not in (b"MM", b"II"):
+            raise SystemExit(f"city WCS did not return a TIFF for tile {i},{j}: {data[:200]!r}")
+        with open(p, "wb") as f:
+            f.write(data)
+    im = Image.open(p)
+    a = np.asarray(im, np.float32).copy()
+    a[a < -100] = np.nan
+    t = im.tag_v2.get(34264)  # ModelTransformation: x = t0*col + t3, y = t5*row + t7
+    return a, (t[0], t[3], t[5], t[7])
+
+
+def city_sample(a, tr, x, z):
+    """Bilinear sample of a city tile at world x, z (arrays); NaN where there is no data."""
+    sx, ox, sy, oy = tr
+    col = (np.asarray(x) + E0 - ox) / sx - .5
+    row = (np.asarray(z) + N0 - oy) / sy - .5
+    c0 = np.clip(np.floor(col).astype(int), 0, a.shape[1] - 2)
+    r0 = np.clip(np.floor(row).astype(int), 0, a.shape[0] - 2)
+    fc, fr = np.clip(col - c0, 0, 1), np.clip(row - r0, 0, 1)
+    return (a[r0, c0] * (1 - fc) * (1 - fr) + a[r0, c0 + 1] * fc * (1 - fr)
+            + a[r0 + 1, c0] * (1 - fc) * fr + a[r0 + 1, c0 + 1] * fc * fr)
+
+
 def _distance(mask, step, reach):
     """Approximate distance in metres to the nearest True cell (8-neighbour chamfer), up to reach."""
     d = np.where(mask, 0.0, np.inf).astype(np.float32)
@@ -145,6 +189,39 @@ def tile_heights(tiles, tile_size, hn, water_kind):
     shore = np.where(np.isfinite(shore), shore, 0)
     cap = shore + 1.5 + 0.02 * dist + 0.0004 * dist * dist
     land = np.maximum(np.minimum(h, cap), 0.5)
+
+    # soften: the source is a surface model with bumps from buildings and trees, and its slopes read
+    # steeper than the streets really are. Blur the land (water cells left out) and scale the relief
+    # above the shore level by RELIEF.
+    m = (~water).astype(np.float32)
+    def blur(a):
+        for _ in range(3):  # three box passes ~ a Gaussian with sigma ~ 2 cells (16 m)
+            for ax in (0, 1):
+                p = np.pad(a, [(2, 2) if k == ax else (0, 0) for k in (0, 1)], mode="edge")
+                a = sum(np.take(p, range(o, o + a.shape[ax]), axis=ax) for o in range(5)) / 5
+        return a
+    smooth = blur(np.where(water, 0, land) * m) / np.maximum(blur(m), 1e-3)
+    # floor: the nearby water level (never above the land itself, e.g. beside a pond on a hilltop)
+    floor = np.minimum(shore + 0.5, smooth)
+    land = np.maximum(floor + (smooth - floor) * RELIEF, 0.5)
+
+    # inside the municipality the city's laser ground model replaces all of that, blended over ~50 m at its edge
+    city = np.full(h.shape, np.nan, np.float32)
+    got = 0
+    for (i, j), t in tiles.items():
+        if t is None:
+            continue
+        a, tr = city_tile(i, j, tile_size)
+        a0, b0 = (i - i0) * (hn - 1), (j - j0) * (hn - 1)
+        X, Z = np.meshgrid(gx[a0:a0 + hn], gz[b0:b0 + hn])
+        v = city_sample(a, tr, X, Z)
+        city[b0:b0 + hn, a0:a0 + hn] = v
+        got += int(np.isfinite(v).any())
+    valid = np.isfinite(city) & ~water
+    w = np.clip(blur(valid.astype(np.float32)) * 1.5 - .25, 0, 1) * valid
+    land = np.where(valid, w * np.nan_to_num(city) + (1 - w) * land, land)
+    land = np.maximum(land, 0.3)
+    print(f"city elevation model: {got} tiles with data")
     out = np.where(water, level, land)
 
     for (i, j), t in tiles.items():

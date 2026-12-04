@@ -14,6 +14,7 @@ import argparse
 import json
 import math
 import os
+import re
 import time
 
 import osmium
@@ -81,14 +82,19 @@ def main():
             continue
         ways = [m.ref for m in o.members if m.type == "w" and m.role in ("", "forward", "backward", "route")]
         stops = [m.ref for m in o.members if m.type == "n" and m.role.startswith("stop")]
+        # platforms carry the names when the stop positions do not; they are listed in the same order
+        plats = [(m.type, m.ref) for m in o.members if m.role.startswith("platform")]
         if len(ways) < 2:
             continue
         rels.append(dict(id=o.id, mode=mode, ref=tags.get("ref", ""), name=tags.get("name", ""),
-                         colour=tags.get("colour", ""), ways=ways, stops=stops))
+                         colour=tags.get("colour", ""), ways=ways, stops=stops, plats=plats,
+                         interval=tags.get("interval", ""), to=tags.get("to", "")))
         need_w.update(ways)
+        need_w.update(r for t, r in plats if t == "w")
         need_n.update(stops)
+        need_n.update(r for t, r in plats if t == "n")
 
-    geo, nodes = {}, {}
+    geo, nodes, wname = {}, {}, {}
     fp = osmium.FileProcessor(a.src, osmium.osm.NODE | osmium.osm.WAY).with_locations("flex_mem")
     for o in fp:
         if o.is_node() and o.id in need_n and o.location.valid():
@@ -98,6 +104,8 @@ def main():
                 geo[o.id] = ([xz(nd.lat, nd.lon) for nd in o.nodes], 1 if o.tags.get("bridge", "no") != "no" else 0)
             except osmium.InvalidLocationError:
                 pass
+            if o.tags.get("name"):
+                wname[o.id] = o.tags.get("name")
 
     out = []
     for r in rels:
@@ -111,10 +119,13 @@ def main():
         for p, q in zip(shape, shape[1:]):
             cum.append(cum[-1] + math.dist(p, q))
         stops, d = [], 0.0
-        for nid in r["stops"]:
+        pnames = [(nodes[i][1] if t == "n" and i in nodes else wname.get(i, "")) for t, i in r["plats"]]
+        for si, nid in enumerate(r["stops"]):
             if nid not in nodes:
                 continue
             p, name = nodes[nid]
+            if not name and si < len(pnames):
+                name = pnames[si]
             dd, off = project(shape, cum, p, d)
             if off > 60:
                 continue  # stop not on this shape (bad relation); skip it
@@ -122,7 +133,9 @@ def main():
             stops.append(dict(name=name, d=round(dd, 1)))
         if len(stops) < 2:
             continue
-        out.append(dict(mode=r["mode"], ref=r["ref"], name=r["name"], colour=r["colour"],
+        iv = re.match(r"\s*(\d+)", r["interval"] or "")
+        out.append(dict(mode=r["mode"], ref=r["ref"], name=r["name"], colour=r["colour"], to=r["to"],
+                        interval=int(iv.group(1)) if iv else 0,
                         x=[round(p[0], 1) for p in shape], z=[round(p[1], 1) for p in shape], bridge=br,
                         length=round(cum[-1], 1), stops=stops))
     out.sort(key=lambda r: (r["mode"], r["ref"].zfill(4), r["name"]))
