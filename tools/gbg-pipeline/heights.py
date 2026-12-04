@@ -127,6 +127,60 @@ def city_sample(a, tr, x, z):
             + a[r0 + 1, c0] * (1 - fc) * fr + a[r0 + 1, c0 + 1] * fc * fr)
 
 
+def bridge_decks(tiles, gx, gz, step, nx, nz, min_len=120.0):
+    """Cells within a few metres of a bridge longer than min_len."""
+    import gbgtile as G
+    mask = np.zeros((nz, nx), bool)
+    for t in tiles.values():
+        if t is None:
+            continue
+        for r in list(t.roads) + list(t.rails):
+            pts = r["pts"]
+            if not r["flags"] & G.F_BRIDGE or len(pts) < 2:
+                continue
+            if sum(math.dist(p, q) for p, q in zip(pts, pts[1:])) < min_len:
+                continue
+            reach = r.get("width", 4) * .5 + 6
+            for p, q in zip(pts, pts[1:]):
+                n = max(1, math.ceil(math.dist(p, q) / 4))
+                for k in range(n + 1):
+                    x, z = p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n
+                    ci, cj = (x - gx[0]) / step, (z - gz[0]) / step
+                    rr = int(reach / step) + 1
+                    a0, a1 = max(0, int(ci) - rr), min(nx, int(ci) + rr + 2)
+                    b0, b1 = max(0, int(cj) - rr), min(nz, int(cj) + rr + 2)
+                    if a0 >= a1 or b0 >= b1:
+                        continue
+                    X, Z = np.meshgrid(gx[a0:a1], gz[b0:b1])
+                    mask[b0:b1, a0:a1] |= np.hypot(X - x, Z - z) <= reach
+    return mask
+
+
+def water_levels(water, h):
+    """Level for every water cell: the median of h over its 4-connected body, or 0 (sea level) below 12 m."""
+    from collections import deque
+    nz, nx = water.shape
+    level = np.zeros(water.shape, np.float32)
+    seen = np.zeros(water.shape, bool)
+    for z0, x0 in zip(*np.nonzero(water)):
+        if seen[z0, x0]:
+            continue
+        seen[z0, x0] = True
+        cells, q = [], deque([(z0, x0)])
+        while q:
+            z, x = q.popleft()
+            cells.append((z, x))
+            for dz, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                a, b = z + dz, x + dx
+                if 0 <= a < nz and 0 <= b < nx and water[a, b] and not seen[a, b]:
+                    seen[a, b] = True
+                    q.append((a, b))
+        zs, xs = np.array(cells).T
+        lv = float(np.median(h[zs, xs]))
+        level[zs, xs] = lv if lv >= 12 else 0.0
+    return level
+
+
 def _distance(mask, step, reach):
     """Approximate distance in metres to the nearest True cell (8-neighbour chamfer), up to reach."""
     d = np.where(mask, 0.0, np.inf).astype(np.float32)
@@ -177,8 +231,19 @@ def tile_heights(tiles, tile_size, hn, water_kind):
                 if len(pts) >= 3:
                     dr.polygon(pts, fill=255 if k == 0 else 0)
     water = (np.asarray(img) > 0) | (h < -0.5)  # OSM water, plus open sea from the model's bathymetry
-    # canals in the centre read up to ~10 m in the model; real lakes in the kommun sit higher than that
-    level = np.where(h < 12, 0.0, h).astype(np.float32)
+    # clipping water areas to tiles leaves zero-width slivers along the tile edges; drawn, they become one-cell
+    # trenches across the land. Drop water cells on a tile edge line that have land on both sides of it.
+    e = hn - 1
+    for c in range(0, nx, e):
+        if 0 < c < nx - 1:
+            water[:, c] &= water[:, c - 1] | water[:, c + 1]
+    for r in range(0, nz, e):
+        if 0 < r < nz - 1:
+            water[r, :] &= water[r - 1, :] | water[r + 1, :]
+    # one level per connected body of water, from the median of the model over it: cell by cell the coarse model
+    # reads buildings and bridges beside the canals (up to ~13 m at Kungsportsplatsen). Canals and the river come
+    # out near sea level; real lakes in the kommun sit well above 12 m.
+    level = water_levels(water, h)
 
     # the shore level spreads inland with the distance, so a lake's shore is capped from the lake's level
     dist = _distance(water, step, 400)
@@ -223,13 +288,243 @@ def tile_heights(tiles, tile_size, hn, water_kind):
     land = np.maximum(land, 0.3)
     print(f"city elevation model: {got} tiles with data")
     land = fill_pits(land, water, level)
+    land = burn_lines(land, water, gx, gz, step, tiles)
     out = np.where(water, level, land)
+    # under the long bridges (Hisingsbron, Götaälvbron, Älvsborgsbron, the motorway viaducts) the coarse model
+    # holds the deck, which is the best height there is for the bridge to follow; the canal bridges are short
+    # and sit at street level, so only bridges over 120 m use it
+    deck = bridge_decks(tiles, gx, gz, step, nx, nz)
+    out = np.where(water & deck, np.maximum(out, h), out)
 
     for (i, j), t in tiles.items():
         if t is None:
             continue
         a0, b0 = (i - i0) * (hn - 1), (j - j0) * (hn - 1)
         t.heights = [float(v) for v in out[b0:b0 + hn, a0:a0 + hn].ravel()]
+
+
+# grade limits by kind: roads and tracks are built with cuttings and embankments, so the ground under them is
+# re-shaped to a profile no steeper than this. Footways, paths and steps follow the ground as it is.
+ROAD_GRADE = {"motorway": .05, "trunk": .06, "primary": .08, "secondary": .09, "tertiary": .10, "unclassified": .12,
+              "residential": .14, "living_street": .14, "service": .15}
+RAIL_GRADE = {"rail": .035, "tram": .065, "light_rail": .065, "narrow_gauge": .05}
+RANK = {"motorway": 6, "trunk": 5, "rail": 4.6, "tram": 4.4, "light_rail": 4.4, "primary": 4, "secondary": 3,
+        "tertiary": 2.5, "unclassified": 2, "residential": 1.5, "living_street": 1.5, "service": 1}
+
+
+def chain_lines(lines):
+    """Join pieces of the same kind that meet end to end (tile edges, way splits) into one polyline, so the whole
+    road gets one profile. Pieces only join where exactly two ends of that kind meet (not at junctions)."""
+    from collections import defaultdict
+    key = lambda p: (round(p[0] * 2), round(p[1] * 2))
+    ends = defaultdict(list)  # (grade, rank, end key) -> [(line index, 0 start / 1 end)]
+    for n, (g, r, half, pts) in enumerate(lines):
+        ends[(g, r, key(pts[0]))].append((n, 0))
+        ends[(g, r, key(pts[-1]))].append((n, 1))
+    used = [False] * len(lines)
+    out = []
+    for n, (g, r, half, pts) in enumerate(lines):
+        if used[n]:
+            continue
+        used[n] = True
+        chain = list(pts)
+        for direction in (1, 0):  # grow from the end, then from the start
+            while True:
+                tip = chain[-1] if direction else chain[0]
+                cand = [(m, e) for m, e in ends[(g, r, key(tip))] if not used[m]]
+                if len(ends[(g, r, key(tip))]) != 2 or len(cand) != 1:
+                    break
+                m, e = cand[0]
+                used[m] = True
+                seg = list(lines[m][3])
+                if direction:
+                    chain += (seg if e == 0 else seg[::-1])[1:]
+                else:
+                    chain = (seg[::-1] if e == 0 else seg)[:-1] + chain
+        out.append((g, r, half, chain))
+    print(f"  {len(lines)} pieces chained into {len(out)} lines")
+    return out
+
+
+def burn_lines(land, water, gx, gz, step, tiles, passes=3):
+    """Lay every road and track into the ground with a limited grade.
+
+    Along each line the ground is opened (bumps narrower than ~25 m removed: outside the city's ground model the
+    terrain source includes forest canopy), smoothed over ~30 m and held to the grade limit for its kind. The result
+    is pressed into the grid under the line and blended out to the sides; where lines cross, the more important one
+    wins. A second pass lets the minor lines follow the major ones they meet.
+    """
+    import gbgtile as G
+    nz, nx = land.shape
+    x0, z0 = gx[0], gz[0]
+    lines = []
+    for t in tiles.values():
+        if t is None:
+            continue
+        for r in t.roads:
+            k = G.ROAD_KINDS[r["kind"]]
+            if k in ROAD_GRADE and not r["flags"] & (G.F_TUNNEL | G.F_BRIDGE):
+                lines.append((ROAD_GRADE[k], RANK[k], r["width"] * .5, r["pts"]))
+        for r in t.rails:
+            k = G.RAIL_KINDS[r["kind"]]
+            if k in RAIL_GRADE and not r["flags"] & (G.F_TUNNEL | G.F_BRIDGE):
+                lines.append((RAIL_GRADE[k], RANK.get(k, 4), 2.0, r["pts"]))
+
+    lines = chain_lines(lines)
+    portal = set()  # tunnel ends: the line running into one is in a cutting, under whatever crosses above the portal
+    for t in tiles.values():
+        if t is None:
+            continue
+        for r in list(t.roads) + list(t.rails):
+            if r["flags"] & G.F_TUNNEL and len(r["pts"]) > 1:
+                portal |= {(round(p[0] * 2), round(p[1] * 2)) for p in (r["pts"][0], r["pts"][-1])}
+
+    def sample(a, xs, zs):
+        fx = np.clip((xs - x0) / step, 0, nx - 1.001)
+        fz = np.clip((zs - z0) / step, 0, nz - 1.001)
+        i, j = fx.astype(int), fz.astype(int)
+        fx, fz = fx - i, fz - j
+        return (a[j, i] * (1 - fx) + a[j, i + 1] * fx) * (1 - fz) + (a[j + 1, i] * (1 - fx) + a[j + 1, i + 1] * fx) * fz
+
+    def run_filter(v, r, f):
+        p = np.pad(v, r, mode="edge")
+        return f.reduce([p[o:o + len(v)] for o in range(2 * r + 1)])
+
+    # points every 4 m along each line; original vertices are kept, so lines that share a junction share a point
+    dense, ends = [], []
+    for grade, rank, half, pts in lines:
+        P = [pts[0]]
+        for p, q in zip(pts, pts[1:]):
+            n = max(1, math.ceil(math.dist(p, q) / 4))
+            P += [(p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n) for k in range(1, n + 1)]
+        P = np.array(P, np.float32)
+        if len(P) >= 3:
+            dense.append((grade, rank, half, P, np.hypot(*np.diff(P, axis=0).T)))
+            arc = np.concatenate([[0], np.cumsum(dense[-1][4])])
+            ends.append((arc, (round(pts[0][0] * 2), round(pts[0][1] * 2)) in portal, (round(pts[-1][0] * 2), round(pts[-1][1] * 2)) in portal))
+    # junction nodes: points shared by two or more lines
+    from collections import defaultdict
+    at = defaultdict(list)
+    for n, (grade, rank, half, P, ds) in enumerate(dense):
+        for k in range(len(P)):
+            at[(round(float(P[k, 0]) * 2), round(float(P[k, 1]) * 2))].append((n, k))
+    nodes = [v for v in at.values() if len({n for n, _ in v}) > 1]
+    # parallel twins: the two carriageways of a divided road, or the two tracks of a line, are separate ways a few
+    # metres apart. Laid in one by one they can end up at very different heights (a cutting on one side, the old
+    # ground on the other) with a cliff between them, so points that face a twin of the same rank within 25 m are
+    # pulled towards it.
+    cell = 25.0
+    grid = defaultdict(list)
+    dirs = []
+    for n, (grade, rank, half, P, ds) in enumerate(dense):
+        d = np.gradient(P, axis=0)
+        d /= np.maximum(np.hypot(d[:, 0], d[:, 1]), 1e-6)[:, None]
+        dirs.append(d)
+        if rank >= 2.5:
+            for k in range(0, len(P), 2):
+                grid[(int(P[k, 0] // cell), int(P[k, 1] // cell))].append((n, k))
+    twins = defaultdict(list)  # line -> [(point, other line, its point)]
+    for n, (grade, rank, half, P, ds) in enumerate(dense):
+        if rank < 2.5:
+            continue
+        for k in range(len(P)):
+            ci, cj = int(P[k, 0] // cell), int(P[k, 1] // cell)
+            best, hit = 25.0, None
+            for i in (ci - 1, ci, ci + 1):
+                for j in (cj - 1, cj, cj + 1):
+                    for m, q in grid.get((i, j), ()):
+                        if m == n or dense[m][1] != rank:
+                            continue
+                        dd = math.dist(P[k], dense[m][3][q])
+                        if dd < best and abs(float(dirs[n][k] @ dirs[m][q])) > .9:
+                            best, hit = dd, (k, m, q)
+            if hit:
+                twins[n].append(hit)
+    print(f"  {len(nodes)} junctions shared between lines, {sum(map(len, twins.values()))} points paired with a twin")
+
+    def envelope(h, g, pins):
+        for _ in range(3):
+            for k in range(1, len(h)):
+                if k not in pins:
+                    h[k] = min(max(h[k], h[k - 1] - g[k - 1]), h[k - 1] + g[k - 1])
+            for k in range(len(h) - 2, -1, -1):
+                if k not in pins:
+                    h[k] = min(max(h[k], h[k + 1] - g[k]), h[k + 1] + g[k])
+        return h
+
+    ker = np.array([1, 2, 3, 4, 3, 2, 1], np.float32)
+    changed = 0
+    for _ in range(passes):
+        best = np.zeros(land.shape, np.float32)   # rank * weight of the line that owns the cell
+        tgt = np.zeros(land.shape, np.float32)
+        wt = np.zeros(land.shape, np.float32)
+        raws, base, prof = [], [], []
+        for (grade, rank, half, P, ds), (arc, pa, pb) in zip(dense, ends):
+            raw = sample(land, P[:, 0], P[:, 1])
+            v = raw.copy()
+            if pa:  # at a tunnel portal hold the height 25 m in (TileBuilder.LineHeights does the same)
+                q = min(int(np.searchsorted(arc, 25)), len(v) - 1); v[:q] = v[q]
+            if pb:
+                q = max(int(np.searchsorted(arc, arc[-1] - 25)) - 1, 0); v[q + 1:] = v[q]
+            v = run_filter(run_filter(v, 3, np.minimum), 3, np.maximum)  # opening: drop narrow bumps
+            v = np.convolve(np.pad(v, 3, mode="edge"), ker / ker.sum(), mode="valid")
+            raws.append(raw)
+            base.append(v.astype(np.float64).tolist())
+            prof.append(envelope(list(base[-1]), (grade * ds).tolist(), ()))
+        # lines meeting at a junction must agree on its height: the most important line sets it (equal ranks share
+        # the mean), then every line is re-graded with its junctions pinned. Repeat so the heights settle.
+        for _it in range(4):
+            if twins:
+                want = [list(b) for b in base]
+                for n, tw in twins.items():
+                    for k, m, q in tw:
+                        want[n][k] = .5 * (base[n][k] + prof[m][q])
+                for n in twins:
+                    prof[n] = envelope(list(want[n]), (dense[n][0] * dense[n][4]).tolist(), ())
+            pins = defaultdict(dict)
+            for v in nodes:
+                top = max(dense[n][1] for n, _ in v)
+                hs = [prof[n][k] for n, k in v if dense[n][1] == top]
+                hv = sum(hs) / len(hs)
+                for n, k in v:
+                    pins[n][k] = hv
+            for n, pn in pins.items():
+                h = list(want[n]) if twins else list(base[n])
+                for k, hv in pn.items():
+                    h[k] = hv
+                prof[n] = envelope(h, (dense[n][0] * dense[n][4]).tolist(), pn)
+        for (grade, rank, half, P, ds), (arc, pa, pb), raw, h in zip(dense, ends, raws, prof):
+            h = np.array(h, np.float32)
+            diff = np.abs(h - raw)
+            # leave the last 12 m before a portal to what passes over it
+            if pa:
+                diff[arc < 12] = 0
+            if pb:
+                diff[arc > arc[-1] - 12] = 0
+            # stamp every other point (8 m) plus every point that moves more than 2 m
+            for k in range(0, len(P)):
+                if diff[k] < .25 or (k % 2 and diff[k] < 2):
+                    continue
+                reach = half + 4 + min(30, 6 + 1.5 * diff[k])
+                ci, cj = (P[k, 0] - x0) / step, (P[k, 1] - z0) / step
+                r = int(reach / step) + 1
+                a0, a1 = max(0, int(ci) - r), min(nx, int(ci) + r + 2)
+                b0, b1 = max(0, int(cj) - r), min(nz, int(cj) + r + 2)
+                if a0 >= a1 or b0 >= b1:
+                    continue
+                X, Z = np.meshgrid(gx[a0:a1], gz[b0:b1])
+                d = np.hypot(X - P[k, 0], Z - P[k, 1])
+                w = np.clip(1 - (d - half - 4) / (reach - half - 4), 0, 1).astype(np.float32)
+                sc = np.where(w >= .999, 10 + rank, w * rank)  # a line's own corridor beats any other line's blend zone
+                own = sc > best[b0:b1, a0:a1]
+                best[b0:b1, a0:a1] = np.where(own, sc, best[b0:b1, a0:a1])
+                tgt[b0:b1, a0:a1] = np.where(own, h[k], tgt[b0:b1, a0:a1])
+                wt[b0:b1, a0:a1] = np.where(own, w, wt[b0:b1, a0:a1])
+        new = np.where(water, land, land + (tgt - land) * wt)
+        changed = int((np.abs(new - land) > 1).sum())
+        land = new
+    print(f"roads and tracks laid in: {len(lines)} lines, {changed} cells moved over 1 m in the last pass")
+    return land
 
 
 MAX_PIT_CELLS = 1200  # 8 m cells: about 7.7 ha

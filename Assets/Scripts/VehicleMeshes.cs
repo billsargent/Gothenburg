@@ -60,28 +60,66 @@ public static class VehicleMeshes {
         Wheels(b, .78f, .32f, .22f, L * .32f, -L * .32f);
     }
 
-    // ---------------------------------------------------------------- buses (12 m, Västtrafik-like blue)
+    // ---------------------------------------------------------------- buses and trams: hollow bodies you can ride in
     public static readonly Color32 BusBlue = new(0, 94, 170, 255), TramBlue = new(0, 100, 175, 255), TramWhite = new(238, 240, 240, 255);
+    static readonly Color32 Lining = new(214, 216, 214, 255), FloorGrey = new(70, 74, 78, 255), Seat = new(40, 70, 130, 255), Grab = new(240, 196, 40, 255);
+
+    /// Body of length L and width W as panels: a floor, side walls with see-through windows between belt and window top,
+    /// a roof, and end walls where asked (with a windscreen). Inside are seats in pairs and yellow grab poles.
+    static void Shell(MeshBuf b, float L, float W, float floorY, float belt, float winTop, float roof, Color32 low, Color32 up, bool front, bool back, int seatRows) {
+        float hw = W * .5f, t = .08f;
+        Box(b, "vehicle", new Vector3(0, floorY - .06f, 0), new Vector3(W, .12f, L), low);                    // floor slab
+        Box(b, "vehicle", new Vector3(0, floorY + .005f, 0), new Vector3(W - 2 * t, .01f, L - .1f), FloorGrey); // floor covering
+        Box(b, "vehicle", new Vector3(0, roof + .06f, 0), new Vector3(W, .12f, L), up);                       // roof
+        Box(b, "vehicle", new Vector3(0, roof - .005f, 0), new Vector3(W - 2 * t, .01f, L - .1f), Lining);    // ceiling
+        foreach (float sx in new[] { -1f, 1f }) {
+            float x = sx * (hw - t * .5f), xi = sx * (hw - t - .005f);
+            Box(b, "vehicle", new Vector3(x, (floorY - .25f + belt) * .5f, 0), new Vector3(t, belt - floorY + .25f, L), low);  // lower wall, down over the skirt
+            Box(b, "vehicle", new Vector3(x, (winTop + roof) * .5f, 0), new Vector3(t, roof - winTop, L), up);                 // above the windows
+            Box(b, "vehicle", new Vector3(xi, (floorY + belt) * .5f, 0), new Vector3(.01f, belt - floorY, L - .1f), Lining);
+            Box(b, "vwindow", new Vector3(x, (belt + winTop) * .5f, 0), new Vector3(.03f, winTop - belt, L - .1f), Color.white);
+            for (float z = -L * .5f + .05f; z <= L * .5f; z += 1.6f) Box(b, "vehicle", new Vector3(x, (belt + winTop) * .5f, z), new Vector3(t, winTop - belt, .1f), up); // window pillars
+        }
+        foreach (var (on, sz) in new[] { (front, 1f), (back, -1f) }) {
+            if (!on) continue;
+            float z = sz * (L * .5f - t * .5f);
+            Box(b, "vehicle", new Vector3(0, (floorY + belt) * .5f, z), new Vector3(W, belt - floorY, t), low);
+            Box(b, "vehicle", new Vector3(0, (winTop + roof) * .5f, z), new Vector3(W, roof - winTop, t), up);
+            Box(b, "vwindow", new Vector3(0, (belt + winTop) * .5f, z), new Vector3(W - .1f, winTop - belt, .03f), Color.white);
+        }
+        // seats in pairs on both sides, facing forward, with a grab pole at every other row
+        float pitch = .85f, z0 = -(seatRows - 1) * pitch * .5f;
+        for (int r = 0; r < seatRows; r++) {
+            float z = z0 + r * pitch;
+            foreach (float sx in new[] { -1f, 1f }) {
+                float x = sx * (hw - .55f);
+                Box(b, "vehicle", new Vector3(x, floorY + .45f, z), new Vector3(.9f, .1f, .45f), Seat);
+                Box(b, "vehicle", new Vector3(x, floorY + .8f, z - .22f), new Vector3(.9f, .65f, .08f), Seat);
+                Box(b, "vehicle", new Vector3(x, floorY + .2f, z), new Vector3(.5f, .4f, .3f), FloorGrey);
+                if (r % 2 == 0) Box(b, "vehicle", new Vector3(sx * (hw - 1.05f), (floorY + roof) * .5f, z + .3f), new Vector3(.04f, roof - floorY, .04f), Grab);
+            }
+        }
+    }
+
     public static void Bus(MeshBuf b, string line) {
         const float L = 12f, W = 2.55f;
-        Box(b, "vehicle", new Vector3(0, 1.75f, 0), new Vector3(W, 2.7f, L), BusBlue);
-        Box(b, "vglass", new Vector3(0, 2.05f, -.3f), new Vector3(W + .02f, 1.15f, L - 1.4f), Color.white);  // side windows band
-        Box(b, "vglass", new Vector3(0, 1.85f, L * .5f - .02f), new Vector3(W - .2f, 1.9f, .06f), Color.white); // windscreen
-        Box(b, "vehicle", new Vector3(0, 3.2f, 0), new Vector3(W - .3f, .2f, L - 2f), new Color32(220, 222, 224, 255)); // roof pods
-        Sign(b, new Vector3(0, 2.95f, L * .5f + .01f), line);
+        Shell(b, L, W, .38f, 1.25f, 2.6f, 3.05f, BusBlue, BusBlue, true, true, 9);
+        Box(b, "vehicle", new Vector3(0, 3.2f, -1), new Vector3(W - .3f, .2f, L - 4f), new Color32(220, 222, 224, 255)); // roof pods
+        Box(b, "vehicle", new Vector3(-.75f, .85f, L * .5f - 1.1f), new Vector3(.7f, .9f, .7f), FloorGrey);              // driver's desk
+        Sign(b, new Vector3(0, 2.83f, L * .5f + .02f), line);
+        Box(b, "lamp", new Vector3(-.95f, .7f, L * .5f + .01f), new Vector3(.32f, .14f, .02f), Color.white); Box(b, "lamp", new Vector3(.95f, .7f, L * .5f + .01f), new Vector3(.32f, .14f, .02f), Color.white);
         Wheels(b, 1.05f, .5f, .3f, L * .5f - 2.6f, -L * .5f + 3.2f);
     }
 
     // ---------------------------------------------------------------- trams: one section, 10 m, low floor
     public static void TramSection(MeshBuf b, bool front, bool back, string line) {
         const float L = 10f, W = 2.65f;
-        Box(b, "vehicle", new Vector3(0, .95f, 0), new Vector3(W, 1.3f, L), TramBlue);                 // lower body
-        Box(b, "vglass", new Vector3(0, 2.05f, 0), new Vector3(W + .02f, .95f, L - .6f), Color.white);  // window band
-        Box(b, "vehicle", new Vector3(0, 2.9f, 0), new Vector3(W, .8f, L), TramWhite);                 // upper body
-        Box(b, "vehicle", new Vector3(0, 3.45f, 0), new Vector3(1.6f, .3f, L * .6f), new Color32(200, 204, 208, 255)); // roof equipment
-        if (front) { Box(b, "vglass", new Vector3(0, 2.0f, L * .5f + .03f), new Vector3(W - .3f, 1.5f, .08f), Color.white); Sign(b, new Vector3(0, 3.0f, L * .5f + .06f), line);
-                     Box(b, "lamp", new Vector3(-.9f, .75f, L * .5f + .02f), new Vector3(.3f, .14f, .02f), Color.white); Box(b, "lamp", new Vector3(.9f, .75f, L * .5f + .02f), new Vector3(.3f, .14f, .02f), Color.white); }
-        if (back) { Box(b, "vglass", new Vector3(0, 2.0f, -L * .5f - .03f), new Vector3(W - .3f, 1.5f, .08f), Color.white); Sign(b, new Vector3(0, 3.0f, -L * .5f - .06f), line, true); }
+        Shell(b, L, W, .4f, 1.3f, 2.55f, 3.3f, TramBlue, TramWhite, front, back, 8);
+        Box(b, "vehicle", new Vector3(0, 3.5f, 0), new Vector3(1.6f, .3f, L * .6f), new Color32(200, 204, 208, 255)); // roof equipment
+        if (front) { Sign(b, new Vector3(0, 2.92f, L * .5f + .02f), line);
+                     Box(b, "lamp", new Vector3(-.9f, .75f, L * .5f + .01f), new Vector3(.3f, .14f, .02f), Color.white); Box(b, "lamp", new Vector3(.9f, .75f, L * .5f + .01f), new Vector3(.3f, .14f, .02f), Color.white); }
+        if (back) Sign(b, new Vector3(0, 2.92f, -L * .5f - .02f), line, true);
+        if (!front) Box(b, "tyre", new Vector3(0, 1.85f, L * .5f + .12f), new Vector3(W - .2f, 2.9f, .24f), Color.white);   // bellows to the next section
         if (front || back) { Box(b, "pole", new Vector3(0, 4.1f, front ? 1.5f : -1.5f), new Vector3(.08f, 1.1f, .08f), Color.white); Box(b, "pole", new Vector3(0, 4.65f, front ? 1.5f : -1.5f), new Vector3(1.6f, .05f, .05f), Color.white); } // pantograph
         Wheels(b, 1.0f, .33f, .25f, L * .3f, -L * .3f);
     }

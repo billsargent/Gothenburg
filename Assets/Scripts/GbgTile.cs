@@ -41,6 +41,29 @@ public class GbgTile {
         return Mathf.Lerp(Mathf.Lerp(h00, h10, fx), Mathf.Lerp(h01, h11, fx), fz);
     }
 
+    /// Like Height, but grid points in sea-level water (0; dry land is never below 0.3) are left out when any land
+    /// point is near, so the street along a quay stays at street level instead of sloping down to the water.
+    public float LandHeight(float x, float z) {
+        if (heights == null) return 0;
+        float s = (hn - 1) / 512f;
+        float fx = Mathf.Clamp((x - i * 512f) * s, 0, hn - 1.001f), fz = Mathf.Clamp((z - j * 512f) * s, 0, hn - 1.001f);
+        int a = (int)fx, b = (int)fz; fx -= a; fz -= b;
+        float h00 = heights[b * hn + a], h10 = heights[b * hn + a + 1], h01 = heights[(b + 1) * hn + a], h11 = heights[(b + 1) * hn + a + 1];
+        float w00 = (1 - fx) * (1 - fz), w10 = fx * (1 - fz), w01 = (1 - fx) * fz, w11 = fx * fz;
+        if (h00 < .2f) w00 = 0; if (h10 < .2f) w10 = 0; if (h01 < .2f) w01 = 0; if (h11 < .2f) w11 = 0;
+        float ws = w00 + w10 + w01 + w11;
+        if (ws > 1e-4f) return (h00 * w00 + h10 * w10 + h01 * w01 + h11 * w11) / ws;
+        // all four in the water (a bridge end on the bank, say): the land one grid step further out, if any
+        float sum = 0, wsum = 0;
+        for (int q = b - 1; q <= b + 2; q++) for (int p = a - 1; p <= a + 2; p++) {
+            if (p < 0 || q < 0 || p >= hn || q >= hn) continue;
+            float v = heights[q * hn + p]; if (v < .2f) continue;
+            float dx = p - (a + fx), dz = q - (b + fz), w = 1 / (dx * dx + dz * dz + .01f);
+            sum += v * w; wsum += w;
+        }
+        return wsum > 0 ? sum / wsum : Mathf.Lerp(Mathf.Lerp(h00, h10, fx), Mathf.Lerp(h01, h11, fx), fz);
+    }
+
     public static GbgTile Read(byte[] data) {
         using var r = new BinaryReader(new MemoryStream(data));
         if (Encoding.ASCII.GetString(r.ReadBytes(4)) != "GBGT") throw new IOException("not a tile");

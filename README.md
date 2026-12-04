@@ -22,6 +22,8 @@ The city is generated at runtime from binary tiles. The pipeline in `tools/gbg-p
   - Trams and buses run every OSM tram and bus line in the area, with their real line numbers, stops and destinations. The timetable is synthetic, with daytime headways by kind of line: trams and city buses every 10 min, express (X) buses every 15, regional buses every 30.
   - Standing at a stop shows a departure board (Avgångar) with the next lines, destinations and minutes.
   - Press E at a stop to board, and E again at a stop to get off. The vehicle you ride keeps going beyond the loaded area. For example, take the X4 from Korsvägen to Mölnlycke resecentrum.
+  - Trams and buses are hollow, with seats, grab poles and windows, so you see the street from your seat.
+- **Terrain under roads and tracks:** every road and track is laid into the ground with a grade limit for its kind (6.5 % for trams, 5 % for motorways, 14 % for residential streets). Lines that meet at a junction share its height, the two carriageways of a divided road or the two tracks of a line stay level with each other, and lines run down into a cutting at tunnel portals. `tools/gbg-pipeline/audit.py` lists what is still steep or misaligned.
   - Cars drive the road graph around you.
 - **Next:** the real Västtrafik timetable (GTFS, needs a Trafiklab API key) and a far view of tiles beyond the load radius.
 

@@ -14,4 +14,12 @@ public static class Ground {
         t ??= home;
         return t != null ? t.Height(x, z) : 0;
     }
+
+    /// Height of the dry ground at x, z: next to the sea, the quay top rather than a slope down to the water.
+    public static float Land(float x, float z, GbgTile home = null) {
+        GbgTile t;
+        lock (tiles) tiles.TryGetValue((Mathf.FloorToInt(x / 512f), Mathf.FloorToInt(z / 512f)), out t);
+        t ??= home;
+        return t != null ? t.LandHeight(x, z) : 0;
+    }
 }

@@ -83,6 +83,8 @@ public static class GbgSetup {
         gl.SetColor("_BaseColor", new Color(.78f, .88f, .92f, .22f)); gl.SetFloat("_Smoothness", .95f);
         gl.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); gl.renderQueue = 3000; gl.SetOverrideTag("RenderType", "Transparent");
         Save(gl, "glassroof");
+        // vehicle windows you can see out of (and into)
+        var vw = new Material(gl); vw.SetColor("_BaseColor", new Color(.12f, .16f, .2f, .42f)); Save(vw, "vwindow");
         AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/water.mat").SetFloat("_Wind", -1);
         // windows
         var ws = Shader.Find("City/Window");

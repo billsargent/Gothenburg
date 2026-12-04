@@ -3,7 +3,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 
-/// TEMPORARY bench: runs only with -bench. Businesses, Nordstan, interiors, departure boards.
+/// TEMPORARY bench: runs only with -bench. Rides a tram at Brunnsparken, then views the spots the route audit flagged.
 public class BenchTmp : MonoBehaviour {
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Boot() { if (System.Environment.CommandLine.Contains("-bench")) new GameObject("bench").AddComponent<BenchTmp>(); }
@@ -15,39 +15,69 @@ public class BenchTmp : MonoBehaviour {
         Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
         Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
         var w = GbgWorld.I; while (!w.Ready) yield return null;
+        var tr = Transit.I;
+        // a tram from Brunnsparken: the view from inside
         w.GoTo(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
-        var doors = w.Doors().ToList();
-        log.WriteLine($"doors loaded {doors.Count}, tiles {w.Loaded}");
-        foreach (var s in new[] { "Brunnsparken", "Korsvägen", "Mölnlycke Resecentrum", "Mölnlycke resecentrum" })
-            log.WriteLine($"board {s}: " + string.Join(" | ", Transit.I.Departures(s).Select(d => $"{d.line} {d.to} {d.min}m")));
-        var c = w.cam.transform;
-        c.localRotation = Quaternion.Euler(4, 0, 0); yield return Shot("brunnsparken_board");
-        // Nordstan from the air and inside its streets
-        w.player.frozen = true; c.SetParent(null);
-        var ns = new Vector3(33, 0, 163); c.position = ns + new Vector3(-180, 140, -230); c.rotation = Quaternion.Euler(30, 38, 0); yield return Shot("air_nordstan");
-        c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); c.localRotation = Quaternion.Euler(2, 0, 0);
-        var mall = doors.Where(d => (new Vector2(d.pos.x, d.pos.z) - new Vector2(ns.x, ns.z)).magnitude < 170).OrderBy(d => (new Vector2(d.pos.x, d.pos.z) - new Vector2(ns.x, ns.z)).sqrMagnitude).ToList();
-        log.WriteLine($"Nordstan doors {mall.Count}: " + string.Join(", ", mall.Take(25).Select(d => d.name)));
-        if (mall.Count > 0) {
-            var d = mall[0];
-            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * .7f + Vector3.up * .1f, Mathf.Atan2(-d.n.x, -d.n.y) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
-            yield return Shot("nordstan_shopfront");
-            w.player.Teleport(d.pos + new Vector3(d.n.x, 0, d.n.y) * .7f + Vector3.up * .1f, Mathf.Atan2(d.n.y, -d.n.x) * Mathf.Rad2Deg); yield return new WaitForSeconds(1);
-            yield return Shot("nordstan_street");
-            log.WriteLine($"in Nordstan at {w.player.transform.position}, street '{w.Street}'");
-        }
-        // trams at Korsvägen, where the 2022 scan had the Västlänken pit
-        c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); w.player.frozen = false;
-        w.GoTo(8); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(25);
-        w.player.frozen = true; c.SetParent(null);
-        var kv = Geo.World(57.6969, 11.9862); float kg = Ground.At(kv.x, kv.z);
-        var pit = new Vector3(kv.x + 80, 0, kv.z - 80);
-        c.position = new Vector3(pit.x - 20, Ground.At(pit.x - 20, pit.z + 90) + 30, pit.z + 90); c.rotation = Quaternion.Euler(28, 170, 0); yield return Shot("korsvagen_trams");
-        c.position = new Vector3(pit.x - 70, Ground.At(pit.x - 70, pit.z + 10) + 3, pit.z + 10); c.rotation = Quaternion.Euler(3, 110, 0); yield return Shot("korsvagen_trams_low");
-        log.WriteLine($"Korsvägen ground {kg:0.0}, transit {Transit.I.LiveCount}");
+        yield return Ride(w, tr, v => v.mode == "tram", 1, 25, "tram");
+        // spots the route audit flagged: junctions, twin carriageways, tunnel portals, canal streets, bridge decks
+        yield return View(w, "boras_carriageways", 6950, -4170, 108, 7, 12);
+        yield return View(w, "vkb_portal", 1722, -2035, -10, 6, 8);
+        yield return View(w, "chalmers_portal", 205, -1905, 90, 6, 10);
+        yield return View(w, "vanderotsvagen", 9560, -6915, 60, 3, 4);
+        yield return View(w, "stora_nygatan", 205, -300, 20, 3, 4);
+        yield return View(w, "brunnsparken_bridge", -30, -85, 0, 3, 4);
         log.WriteLine("done"); log.Close();
         Application.Quit();
     }
+
+    IEnumerator Ride(GbgWorld w, Transit tr, System.Func<(string mode, string line, string dest, Vector3 pos, int atStop), bool> want, float speed, float maxSeconds, string tag) {
+        float t0 = Time.time; tr.timeScale = 12; bool boarded = false;
+        while (Time.time - t0 < 120 && !boarded) {
+            var p = w.player.transform.position;
+            foreach (var v in tr.Live().ToList()) {
+                if (!want(v) || v.atStop < 0 || (v.pos - p).magnitude > 400) continue;
+                tr.timeScale = 1;
+                w.player.Teleport(GbgWorld.FindGround(v.pos + new Vector3(2.5f, 0, 0)), 0); yield return null; yield return null;
+                log.WriteLine($"{tag}: found {v.mode} {v.line} to {v.dest} at stop, player {(w.player.transform.position - v.pos).magnitude:0.0} m away, hint '{tr.Hint}'");
+                boarded = tr.TryBoard();
+                log.WriteLine($"{tag}: boarded {boarded}");
+                break;
+            }
+            yield return null;
+        }
+        if (!boarded) { tr.timeScale = 1; log.WriteLine($"{tag}: no vehicle boarded"); yield break; }
+        yield return new WaitForSeconds(2); yield return Shot(tag + "_aboard");
+        tr.timeScale = speed; float r0 = Time.time, next = 0; int shot = 0;
+        while (tr.IsRiding && Time.time - r0 < maxSeconds && tr.RideStop != "Mölnlycke resecentrum") {
+            if (Time.time - r0 >= next) {
+                next += 15; var p = w.player.transform.position;
+                log.WriteLine($"{tag} t={Time.time - r0:0}s pos {p.x:0},{p.y:0.0},{p.z:0} ground {Ground.At(p.x, p.z):0.0} '{tr.RideInfo}' tiles {w.Loaded} fps {1 / Time.smoothDeltaTime:0}");
+                if (shot < 3 && Time.time - r0 > 20 * (shot + 1)) { yield return Shot($"{tag}_ride{shot++}"); }
+            }
+            yield return null;
+        }
+        tr.timeScale = 1;
+        var e = w.player.transform.position;
+        log.WriteLine($"{tag}: ride ended (riding {tr.IsRiding}) at {e.x:0},{e.z:0}, street '{w.Street}', after {Time.time - r0:0}s");
+        tr.GetOff(); yield return new WaitForSeconds(3);
+        yield return Shot(tag + "_off");
+        log.WriteLine($"{tag}: off at {w.player.transform.position}, ground {Ground.At(w.player.transform.position.x, w.player.transform.position.z):0.0}");
+    }
+
+    IEnumerator View(GbgWorld w, string name, float x, float z, float yaw, float up, float down) {
+        w.player.frozen = false;
+        w.player.Teleport(new Vector3(x, Ground.Land(x, z) + 2, z), yaw);
+        float t0 = Time.time; yield return null;
+        while ((!w.IsLoaded(w.player.transform.position) || w.Busy) && Time.time - t0 < 60) yield return null;
+        yield return new WaitForSeconds(1.5f);
+        w.player.frozen = true;
+        w.player.Teleport(new Vector3(x, Ground.Land(x, z) + up, z), yaw);
+        w.player.cam.transform.localRotation = Quaternion.Euler(down, 0, 0);
+        log.WriteLine($"{name}: at {x},{z} land {Ground.Land(x, z):0.0}");
+        yield return Shot(name);
+        w.player.frozen = false;
+    }
+
     IEnumerator Shot(string name) {
         yield return new WaitForSeconds(.5f); yield return new WaitForEndOfFrame();
         ScreenCapture.CaptureScreenshot(Path.Combine(dir, name + ".png")); yield return null; yield return null;

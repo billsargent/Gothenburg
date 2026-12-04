@@ -20,6 +20,7 @@ python -m pip install osmium requests numpy pillow
 | 5. Tram and bus routes | `python routes.py` | `Assets/StreamingAssets/gbg/routes.json` |
 | 6. Debug render | `python render.py [--per-tile]` | `data/debug/overview.png` |
 | 7. Sanity checks | `python check.py` | pass/fail lines |
+| 8. Route audit: steep grades, bridge decks, roads over water, stops and routes off their tracks | `python audit.py [--top N]` | `data/debug/audit.txt` |
 
 `fetch.py` (Overpass) is an alternative to steps 1–2 for small boxes when the public server isn't overloaded.
 

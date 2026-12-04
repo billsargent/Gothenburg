@@ -84,10 +84,10 @@ public class GbgWorld : MonoBehaviour {
         for (int ring = 0; ring < 12; ring++)
             for (int k = 0; k < Mathf.Max(1, ring * 6); k++) {
                 float a = k * Mathf.PI * 2 / Mathf.Max(1, ring * 6); var q = p + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * ring * 3;
-                if (Physics.Raycast(q + Vector3.up * 300, Vector3.down, out var hit, 600) && hit.collider.name is "terrain" or "bridges" && hit.point.y > Ground.At(q.x, q.z) - 1.5f)
+                if (Physics.Raycast(q + Vector3.up * 300, Vector3.down, out var hit, 600) && hit.collider.name is "terrain" or "bridges" && hit.point.y > Ground.Land(q.x, q.z) - 1.5f)
                     return hit.point + Vector3.up * .1f;
             }
-        return new Vector3(p.x, Ground.At(p.x, p.z) + 2, p.z);
+        return new Vector3(p.x, Ground.Land(p.x, p.z) + 2, p.z);
     }
 
     static (int, int) TileAt(Vector3 p) => (Mathf.FloorToInt(p.x / TileBuilder.T), Mathf.FloorToInt(p.z / TileBuilder.T));

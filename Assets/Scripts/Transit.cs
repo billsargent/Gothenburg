@@ -43,7 +43,7 @@ public class Transit : MonoBehaviour {
             r.bounds = Rect.MinMaxRect(x0, z0, x1, z1);
             r.cum = new float[r.pts.Length]; for (int k = 1; k < r.pts.Length; k++) r.cum[k] = r.cum[k - 1] + Vector2.Distance(r.pts[k - 1], r.pts[k]);
             bool tram = r.mode == "tram";
-            float v = tram ? 11f : 12.5f, acc = tram ? 1.0f : 1.1f, dwell = tram ? 22 : 16;
+            float v = tram ? 11f : 12.5f, acc = tram ? 1.0f : 1.1f, dwell = tram ? 30 : 20;
             int n = d.stops.Length; r.stopNames = new string[n]; r.stopD = new float[n]; r.arrive = new float[n]; r.depart = new float[n];
             float t = 0;
             for (int s = 0; s < n; s++) {
@@ -134,9 +134,9 @@ public class Transit : MonoBehaviour {
         float y;
         if (r.bridge[lo] && r.bridge[hi]) {
             int a = lo, b = hi; while (a > 0 && r.bridge[a - 1]) a--; while (b < r.bridge.Length - 1 && r.bridge[b + 1]) b++;
-            float ya = Ground.At(r.pts[a].x, r.pts[a].y), yb = Ground.At(r.pts[b].x, r.pts[b].y), span = r.cum[b] - r.cum[a];
-            y = Mathf.Max(Mathf.Lerp(ya, yb, span > 0 ? (d - r.cum[a]) / span : 0), Ground.At(p.x, p.y)) + .12f;
-        } else y = Ground.At(p.x, p.y) + .12f;
+            float ya = Ground.Land(r.pts[a].x, r.pts[a].y), yb = Ground.Land(r.pts[b].x, r.pts[b].y), span = r.cum[b] - r.cum[a];
+            y = Mathf.Max(Mathf.Lerp(ya, yb, span > 0 ? (d - r.cum[a]) / span : 0), Ground.Land(p.x, p.y)) + .12f;
+        } else y = Ground.Land(p.x, p.y) + .12f;
         return new Vector3(p.x, y, p.y);
     }
 
@@ -211,14 +211,34 @@ public class Transit : MonoBehaviour {
 
     /// Nearest vehicle standing at a stop within reach of the player, or null.
     Vehicle Boardable(Vector3 p) {
-        Vehicle best = null; float bd = 7;
+        Vehicle best = null; float bd = 5;
         foreach (var v in live.Values) {
             var (_, at) = Where(v.r, (float)(clock - Departure(v.r, v.k)));
             if (at < 0 || at == v.r.stopD.Length - 1) continue;
-            foreach (var part in v.parts) { float dd = Vector3.Distance(part.position, p); if (dd < bd) { bd = dd; best = v; } }
+            // distance to the vehicle's whole length, not just the middle of each section, so you can board at any door
+            foreach (var part in v.parts) {
+                var f = part.forward * (r(v).sectionLen * .5f); var a = part.position - f; var b = part.position + f;
+                float dd = Geo.SegDist(new Vector2(p.x, p.z), new Vector2(a.x, a.z), new Vector2(b.x, b.z)) + Mathf.Abs(p.y - part.position.y) * .5f;
+                if (dd < bd) { bd = dd; best = v; }
+            }
         }
         return best;
     }
+
+    static Route r(Vehicle v) => v.r;
+
+    /// Vehicles shown now: where they are and the stop they stand at (-1 when moving). For tests and the map.
+    public IEnumerable<(string mode, string line, string dest, Vector3 pos, int atStop)> Live() {
+        foreach (var v in live.Values) { var (_, at) = Where(v.r, (float)(clock - Departure(v.r, v.k))); yield return (v.r.mode, v.r.line, v.r.dest, v.parts[0].position, at); }
+    }
+    /// Board the vehicle in reach, as E does. False when none is standing at a stop within reach.
+    public bool TryBoard() {
+        var w = GbgWorld.I; if (Riding != null || w == null) return false;
+        var cand = Boardable(w.player.transform.position); if (cand == null) return false;
+        Board(cand); return true;
+    }
+    public void GetOff() { if (Riding != null) Leave(); }
+    public string RideStop => Riding == null ? null : Riding.r.stopNames[Mathf.Max(0, lastStop)];
 
     void UpdateRide() {
         var w = GbgWorld.I; if (w == null || !w.player) return;
@@ -239,7 +259,7 @@ public class Transit : MonoBehaviour {
         var cam = w.cam.transform;
         var mouse = UnityEngine.InputSystem.Mouse.current;
         if (mouse != null && Cursor.lockState == CursorLockMode.Locked) { var dl = mouse.delta.ReadValue() * .08f; rideYaw += dl.x; ridePitch = Mathf.Clamp(ridePitch - dl.y, -70, 70); }
-        cam.localPosition = new Vector3(-.6f, 1.75f, r.mode == "tram" ? 2.5f : 1.5f); cam.localRotation = Quaternion.Euler(ridePitch, rideYaw, 0);
+        cam.localPosition = new Vector3(-.82f, r.mode == "tram" ? 1.62f : 1.6f, r.mode == "tram" ? .35f : .5f); // seated by a window cam.localRotation = Quaternion.Euler(ridePitch, rideYaw, 0);
         if ((e && at >= 0) || at == r.stopD.Length - 1) Leave();
     }
 

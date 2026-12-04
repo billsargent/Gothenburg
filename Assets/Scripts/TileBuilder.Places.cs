@@ -51,7 +51,7 @@ public static partial class TileBuilder {
         }
         if (carved < 200) return false;
 
-        float gy = float.MaxValue; foreach (var p in outer) gy = Mathf.Min(gy, Gy(p));
+        float gy = float.MaxValue; foreach (var p in outer) gy = Mathf.Min(gy, Gl(p));
         bld.yOff = win.yOff = shop.yOff = gy;
         var st = new Style { wall = "facade", tint = Color.white, window = "win", spacing = 2.6f, ww = 1.8f, wh = 1.8f, sill = .8f, shops = true };
         uint hs = Geo.Hash(o.x, o.y);
@@ -109,7 +109,7 @@ public static partial class TileBuilder {
         }
         Rects(H, (i0, j0, i1, j1, y) => Up(bld, "roofflat", i0, j0, i1, j1, y, Color.white));
         Rects((i, j) => Corr(i, j) ? 1 : 0, (i0, j0, i1, j1, _) => {
-            float fy = Mathf.Max(Mathf.Max(Gy(W(i0, j0)), Gy(W(i1, j1))), Mathf.Max(Gy(W(i0, j1)), Gy(W(i1, j0)))) - gy + .05f;
+            float fy = Mathf.Max(Mathf.Max(Gl(W(i0, j0)), Gl(W(i1, j1))), Mathf.Max(Gl(W(i0, j1)), Gl(W(i1, j0)))) - gy + .05f;
             Up(bld, "floortile", i0, j0, i1, j1, fy, Color.white);
             Up(glass, "glassroof", i0, j0, i1, j1, 8.5f, Color.white);
             Up(glass, "glassroof", i1, j0, i0, j1, 8.5f, Color.white); // underside, seen from the street
@@ -163,9 +163,9 @@ public static partial class TileBuilder {
                     if (ok) foreach (var dp in doors) if ((dp - p).sqrMagnitude < 3.0f * 3.0f) { ok = false; break; }
                 }
                 if (!ok) continue;
-                b.yOff = Gy(p); StoreFront(b, p, n, q.name, q.kind); b.yOff = 0;
+                b.yOff = Gl(p); StoreFront(b, p, n, q.name, q.kind); b.yOff = 0;
                 doors.Add(p); placed.Add(q);
-                res.doors.Add(new Door { pos = new Vector3(p.x + n.x * .9f, Gy(p + n * .9f), p.y + n.y * .9f), n = n, name = q.name, kind = q.kind });
+                res.doors.Add(new Door { pos = new Vector3(p.x + n.x * .9f, Gl(p + n * .9f), p.y + n.y * .9f), n = n, name = q.name, kind = q.kind });
                 break;
             }
         }
