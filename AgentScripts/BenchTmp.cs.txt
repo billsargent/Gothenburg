@@ -1,0 +1,45 @@
+using System.Collections;
+using System.IO;
+using UnityEngine;
+
+/// TEMPORARY bench: runs only with -bench, visits the places, takes screenshots, logs timings, quits.
+public class BenchTmp : MonoBehaviour {
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Boot() { if (System.Environment.CommandLine.Contains("-bench")) new GameObject("bench").AddComponent<BenchTmp>(); }
+
+    string dir; StreamWriter log;
+    IEnumerator Start() {
+        dir = Path.Combine(Application.dataPath, "..", "AgentScripts"); Directory.CreateDirectory(dir);
+        log = new StreamWriter(Path.Combine(dir, "log.txt")) { AutoFlush = true };
+        Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
+        float t0 = Time.realtimeSinceStartup;
+        var w = GbgWorld.I; while (!w.Ready) yield return null;
+        log.WriteLine($"ready after {Time.realtimeSinceStartup - t0:0.0}s, tiles {w.Loaded}");
+        Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
+        for (int k = 0; k < GbgWorld.Places.Length; k++) {
+            float t1 = Time.realtimeSinceStartup;
+            w.GoTo(k); yield return null; while (w.player.frozen) yield return null;
+            yield return new WaitForSeconds(1.5f);
+            var cam = w.cam.transform; w.player.frozen = true;
+            cam.localRotation = Quaternion.Euler(4, 0, 0);
+            yield return Shot($"{k}_{GbgWorld.Places[k].name}");
+            log.WriteLine($"{GbgWorld.Places[k].name}: pos {w.player.transform.position}, street '{w.Street}', {Time.realtimeSinceStartup - t1:0.0}s, tiles {w.Loaded}, fps {1 / Time.smoothDeltaTime:0}");
+            w.player.frozen = false;
+        }
+        // aerial views over the centre
+        w.GoTo(0); yield return null; while (w.player.frozen) yield return null;
+        while (w.Busy) yield return null;
+        yield return new WaitForSeconds(3);
+        w.player.frozen = true;
+        var c = w.cam.transform; c.SetParent(null);
+        c.position = new Vector3(-350, 260, -900); c.rotation = Quaternion.Euler(28, 20, 0); yield return Shot("air_south");
+        c.position = new Vector3(-1700, 180, 300); c.rotation = Quaternion.Euler(22, 110, 0); yield return Shot("air_river");
+        c.position = new Vector3(-150, 60, -420); c.rotation = Quaternion.Euler(25, 10, 0); yield return Shot("low_centre");
+        log.WriteLine("done"); log.Close();
+        Application.Quit();
+    }
+    IEnumerator Shot(string name) {
+        yield return new WaitForSeconds(.5f); yield return new WaitForEndOfFrame();
+        ScreenCapture.CaptureScreenshot(Path.Combine(dir, name + ".png")); yield return null; yield return null;
+    }
+}

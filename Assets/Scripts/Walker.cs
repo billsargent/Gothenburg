@@ -1,0 +1,47 @@
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+/// First-person walker. WASD/arrows, Shift to run, Space to jump, mouse to look, V toggles free flight for scouting.
+[RequireComponent(typeof(CharacterController))]
+public class Walker : MonoBehaviour {
+    public Camera cam; public bool frozen;
+    public float walk = 1.6f, run = 5.5f, flySpeed = 30f;
+    public bool Flying { get; private set; }
+    CharacterController cc; float yaw, pitch, vy;
+
+    void Awake() { cc = GetComponent<CharacterController>(); yaw = transform.eulerAngles.y; }
+
+    public void Teleport(Vector3 p, float face) {
+        cc.enabled = false; transform.position = p; cc.enabled = true; yaw = face; pitch = 0; vy = 0;
+        transform.rotation = Quaternion.Euler(0, yaw, 0);
+    }
+
+    void Update() {
+        Controls.Track();
+        var kb = Keyboard.current; var mouse = Mouse.current; var pad = Gamepad.current;
+        if (kb != null && kb.escapeKey.wasPressedThisFrame) Cursor.lockState = CursorLockMode.None;
+        if (mouse != null && mouse.leftButton.wasPressedThisFrame && GUIUtility.hotControl == 0) Cursor.lockState = CursorLockMode.Locked;
+        if (frozen) return;
+        if (kb != null && kb.vKey.wasPressedThisFrame) { Flying = !Flying; vy = 0; }
+
+        Vector2 look = Vector2.zero;
+        if (mouse != null && Cursor.lockState == CursorLockMode.Locked) look += mouse.delta.ReadValue() * .08f;
+        if (pad != null) look += pad.rightStick.ReadValue() * 140f * Time.deltaTime;
+        yaw += look.x; pitch = Mathf.Clamp(pitch - look.y * (Controls.InvertY ? -1 : 1), -85, 85);
+        transform.rotation = Quaternion.Euler(0, yaw, 0); cam.transform.localRotation = Quaternion.Euler(pitch, 0, 0);
+
+        var mv = Controls.Move(); if (pad != null) mv += pad.leftStick.ReadValue(); mv = Vector2.ClampMagnitude(mv, 1);
+        bool fast = Controls.Held(Act.Run);
+        if (Flying) {
+            var dir = cam.transform.forward * mv.y + cam.transform.right * mv.x;
+            if (kb != null && kb.spaceKey.isPressed) dir += Vector3.up; if (kb != null && kb.leftCtrlKey.isPressed) dir -= Vector3.up;
+            float sp = flySpeed * (fast ? 3 : 1);
+            cc.enabled = false; transform.position += dir * sp * Time.deltaTime; cc.enabled = true;
+            return;
+        }
+        var v = (transform.forward * mv.y + transform.right * mv.x) * (fast ? run : walk);
+        if (cc.isGrounded) { vy = -1; if (Controls.Down(Act.Jump)) vy = 4.2f; } else vy -= 9.81f * Time.deltaTime;
+        v.y = vy; cc.Move(v * Time.deltaTime);
+        if (transform.position.y < -20) Teleport(transform.position + Vector3.up * 40, yaw); // fell out of the world: drop back in
+    }
+}

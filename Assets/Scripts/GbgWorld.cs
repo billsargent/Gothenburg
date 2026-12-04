@@ -1,0 +1,165 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using UnityEngine;
+using UnityEngine.InputSystem;
+
+/// Entry point: lighting, the player, tile streaming around the player and a small HUD.
+public class GbgWorld : MonoBehaviour {
+    public Light sun; public Camera cam;
+    public float loadRadius = 900, unloadRadius = 1300;
+
+    public static GbgWorld I;
+    public Walker player;
+    GbgIndex index; readonly Dictionary<(int, int), GbgIndex.Entry> entries = new();
+    readonly Dictionary<(int, int), TileBuilder.Result> loaded = new();
+    readonly HashSet<(int, int)> building = new();
+    public bool Ready { get; private set; }
+    public int Loaded => loaded.Count;
+    public bool Busy => building.Count > 0;
+
+    public static readonly (string name, double lat, double lon, float face)[] Places = {
+        ("Brunnsparken", 57.70700, 11.96830, 160), ("Kungsportsplatsen", 57.70420, 11.96970, 200), ("Domkyrkan", 57.70395, 11.96230, 90),
+        ("Järntorget", 57.69975, 11.95320, 250), ("Haga Nygata", 57.69845, 11.95790, 270), ("Lilla Bommen", 57.71120, 11.96590, 320),
+        ("Lindholmspiren", 57.70590, 11.93820, 120), ("Götaplatsen", 57.69760, 11.97910, 340),
+    };
+
+    void Awake() { I = this; }
+
+    IEnumerator Start() {
+        Application.targetFrameRate = -1;
+        Lighting();
+        var path = Path.Combine(Application.streamingAssetsPath, "gbg", "index.json");
+        index = JsonUtility.FromJson<GbgIndex>(File.ReadAllText(path));
+        Geo.SetOrigin(index.origin_latlon[0], index.origin_latlon[1]);
+        foreach (var e in index.tiles) entries[(e.i, e.j)] = e;
+
+        var pg = new GameObject("Player"); var cc = pg.AddComponent<CharacterController>();
+        cc.height = 1.75f; cc.radius = .3f; cc.center = new Vector3(0, .9f, 0); cc.stepOffset = .4f; cc.slopeLimit = 50;
+        player = pg.AddComponent<Walker>(); player.cam = cam; player.frozen = true;
+        cam.transform.SetParent(pg.transform, false); cam.transform.localPosition = new Vector3(0, 1.64f, 0); cam.transform.localRotation = Quaternion.identity;
+
+        var spawn = Places[0]; var p = Geo.World(spawn.lat, spawn.lon);
+        yield return EnsureLoaded(p, 1);
+        Ready = true;
+        GoTo(0);
+        player.frozen = false;
+        StartCoroutine(Stream());
+    }
+
+    void Lighting() {
+        sun.transform.rotation = Quaternion.Euler(38, 40, 0); sun.intensity = 1.25f; sun.color = new Color(1, .96f, .9f); sun.shadows = LightShadows.Soft;
+        Color top = new(.36f, .55f, .85f), hor = new(.74f, .82f, .9f), gnd = new(.34f, .33f, .31f);
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = top * .9f; RenderSettings.ambientEquatorColor = hor * .75f; RenderSettings.ambientGroundColor = gnd * .6f;
+        RenderSettings.fog = true; RenderSettings.fogMode = FogMode.Linear; RenderSettings.fogStartDistance = 350; RenderSettings.fogEndDistance = 1500; RenderSettings.fogColor = hor;
+        Shader.SetGlobalColor("_CitySkyTop", top); Shader.SetGlobalColor("_CitySkyHor", hor); Shader.SetGlobalColor("_CityGround", gnd);
+        Shader.SetGlobalColor("_CityIndoorAmb", new Color(.5f, .48f, .45f)); Shader.SetGlobalFloat("_CityNight", 0); Shader.SetGlobalFloat("_CityHour", 15);
+        Shader.SetGlobalVector("_CitySeason", new Vector4(0, 1, 0, 0)); Shader.SetGlobalFloat("_CityWet", 0); Shader.SetGlobalFloat("_CitySnow", 0); Shader.SetGlobalFloat("_CityRain", 0); Shader.SetGlobalFloat("_CityWind", 1);
+        cam.farClipPlane = 2500; cam.nearClipPlane = .1f;
+    }
+
+    public void GoTo(int k) {
+        var pl = Places[Mathf.Clamp(k, 0, Places.Length - 1)]; var p = Geo.World(pl.lat, pl.lon);
+        StartCoroutine(GoToRoutine(p, pl.face));
+    }
+    IEnumerator GoToRoutine(Vector3 p, float face) {
+        player.frozen = true;
+        yield return EnsureLoaded(p, 1);
+        player.Teleport(FindGround(p), face);
+        player.frozen = false;
+    }
+
+    /// Ground under p, nudged out of buildings so the walker never spawns inside one.
+    public static Vector3 FindGround(Vector3 p) {
+        for (int ring = 0; ring < 12; ring++)
+            for (int k = 0; k < Mathf.Max(1, ring * 6); k++) {
+                float a = k * Mathf.PI * 2 / Mathf.Max(1, ring * 6); var q = p + new Vector3(Mathf.Cos(a), 0, Mathf.Sin(a)) * ring * 3;
+                if (Physics.Raycast(q + Vector3.up * 300, Vector3.down, out var hit, 600) && hit.collider.name is "terrain" or "bridges" && hit.point.y > -1)
+                    return hit.point + Vector3.up * .1f;
+            }
+        return p + Vector3.up * 2;
+    }
+
+    static (int, int) TileAt(Vector3 p) => (Mathf.FloorToInt(p.x / TileBuilder.T), Mathf.FloorToInt(p.z / TileBuilder.T));
+
+    IEnumerator EnsureLoaded(Vector3 p, int ring) {
+        var (ci, cj) = TileAt(p);
+        for (int dj = -ring; dj <= ring; dj++) for (int di = -ring; di <= ring; di++) yield return LoadTile((ci + di, cj + dj));
+    }
+
+    IEnumerator LoadTile((int, int) key) {
+        if (loaded.ContainsKey(key) || !entries.TryGetValue(key, out var e)) yield break;
+        while (building.Contains(key)) yield return null;
+        if (loaded.ContainsKey(key)) yield break;
+        building.Add(key);
+        var bytes = File.ReadAllBytes(Path.Combine(Application.streamingAssetsPath, "gbg", e.file));
+        var t = GbgTile.Read(bytes);
+        var res = new TileBuilder.Result();
+        yield return TileBuilder.Build(t, transform, res);
+        loaded[key] = res; building.Remove(key);
+        Neighbours();
+    }
+
+    void Neighbours() {
+        foreach (var kv in loaded) {
+            var (i, j) = kv.Key; Terrain T(int a, int b) => loaded.TryGetValue((a, b), out var r) ? r.terrain : null;
+            kv.Value.terrain.SetNeighbors(T(i - 1, j), T(i, j + 1), T(i + 1, j), T(i, j - 1));
+        }
+    }
+
+    IEnumerator Stream() {
+        var wait = new WaitForSeconds(.25f);
+        while (true) {
+            var pp = player.transform.position; var c = new Vector2(pp.x, pp.z);
+            // nearest missing tile within the load radius
+            (int, int)? best = null; float bd = float.MaxValue;
+            foreach (var key in entries.Keys) {
+                if (loaded.ContainsKey(key)) continue;
+                float d = DistToTile(c, key); if (d < loadRadius && d < bd) { bd = d; best = key; }
+            }
+            if (best.HasValue) { yield return LoadTile(best.Value); continue; }
+            var drop = new List<(int, int)>();
+            foreach (var kv in loaded) if (DistToTile(c, kv.Key) > unloadRadius) drop.Add(kv.Key);
+            foreach (var key in drop) { Destroy(loaded[key].go); loaded.Remove(key); }
+            if (drop.Count > 0) { Neighbours(); Resources.UnloadUnusedAssets(); }
+            yield return wait;
+        }
+    }
+    static float DistToTile(Vector2 c, (int i, int j) k) {
+        float x0 = k.i * TileBuilder.T, z0 = k.j * TileBuilder.T;
+        float dx = Mathf.Max(0, Mathf.Max(x0 - c.x, c.x - (x0 + TileBuilder.T))), dz = Mathf.Max(0, Mathf.Max(z0 - c.y, c.y - (z0 + TileBuilder.T)));
+        return Mathf.Sqrt(dx * dx + dz * dz);
+    }
+
+    // ---------------------------------------------------------------- HUD
+    string street = ""; float streetAt; float fps, fpsT; int frames;
+    public string Street => street;
+    void Update() {
+        frames++; fpsT += Time.unscaledDeltaTime; if (fpsT > .5f) { fps = frames / fpsT; frames = 0; fpsT = 0; }
+        var kb = Keyboard.current;
+        if (Ready && kb != null) for (int k = 0; k < Places.Length; k++) if (kb[(Key)((int)Key.Digit1 + k)].wasPressedThisFrame) GoTo(k);
+        if (Time.time > streetAt && player) {
+            streetAt = Time.time + .3f; var pp = player.transform.position; var c = new Vector2(pp.x, pp.z); float best = 30; string s = "";
+            foreach (var r in loaded.Values) foreach (var (a, b, n) in r.named) { float d = Geo.SegDist(c, a, b); if (d < best) { best = d; s = n; } }
+            street = s;
+        }
+    }
+
+    GUIStyle big, small;
+    void OnGUI() {
+        if (big == null) {
+            big = new GUIStyle(GUI.skin.label) { fontSize = 26, fontStyle = FontStyle.Bold }; big.normal.textColor = Color.white;
+            small = new GUIStyle(GUI.skin.label) { fontSize = 14 }; small.normal.textColor = new Color(1, 1, 1, .92f);
+        }
+        void Shadowed(Rect r, string s, GUIStyle st) { var c = st.normal.textColor; st.normal.textColor = new Color(0, 0, 0, .6f); GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), s, st); st.normal.textColor = c; GUI.Label(r, s, st); }
+        if (!Ready) { Shadowed(new Rect(30, 30, 900, 40), "Building Göteborg…", big); return; }
+        var p = player.transform.position;
+        Shadowed(new Rect(24, 18, 900, 40), string.IsNullOrEmpty(street) ? "Göteborg" : street, big);
+        Shadowed(new Rect(26, 56, 900, 22), $"x {p.x:0} z {p.z:0}   tile {Mathf.FloorToInt(p.x / 512)},{Mathf.FloorToInt(p.z / 512)}   tiles {loaded.Count}{(Busy ? " (loading)" : "")}   {fps:0} fps{(player.Flying ? "   FLYING" : "")}", small);
+        var help = "WASD move · Shift run · Space jump · V fly · click to look, Esc frees the mouse · ";
+        for (int k = 0; k < Places.Length; k++) help += $"{k + 1} {Places[k].name}  ";
+        Shadowed(new Rect(26, Screen.height - 30, Screen.width - 420, 24), help, small);
+        Shadowed(new Rect(Screen.width - 390, Screen.height - 30, 380, 24), "Kartdata © OpenStreetMap-bidragsgivare, ODbL", small);
+    }
+}
