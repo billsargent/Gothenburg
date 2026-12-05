@@ -354,7 +354,21 @@ def tile_heights(tiles, tile_size, hn, water_kind):
                 pts = [((x - gx[0]) / step, (z - gz[0]) / step) for x, z in ring]
                 if len(pts) >= 3:
                     dr.polygon(pts, fill=255 if k == 0 else 0)
-    water = (np.asarray(img) > 0) | (h < -0.5)  # OSM water, plus open sea from the model's bathymetry
+    osm_water = np.asarray(img) > 0
+    # plus open sea from the model's bathymetry, but only where it joins mapped water: inland, a reading below sea
+    # level is a road in a cutting or a hole in the model, not water
+    low = (h < -0.5) & ~osm_water
+    sea = osm_water.copy()
+    frontier = osm_water
+    while True:
+        p = np.pad(frontier, 1)
+        grow = low & ~sea & (p[1:-1, :-2] | p[1:-1, 2:] | p[:-2, 1:-1] | p[2:, 1:-1])
+        if not grow.any():
+            break
+        sea |= grow
+        frontier = grow
+    print(f"water: {int(osm_water.sum())} mapped cells, {int((sea & ~osm_water).sum())} open-sea cells joined, {int((low & ~sea).sum())} low inland cells left as land")
+    water = sea
     # clipping water areas to tiles leaves zero-width slivers along the tile edges; drawn, they become one-cell
     # trenches across the land. Drop water cells on a tile edge line that have land on both sides of it.
     e = hn - 1

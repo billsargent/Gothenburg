@@ -5,7 +5,7 @@ Usage: python routes.py [--src data/raw/goteborg.osm.pbf] [--out <StreamingAsset
 Each route (one direction of one line) becomes:
   {"mode": "tram"|"bus"|"ferry", "ref": "6", "name": ..., "colour": "#rrggbb" or "",
    "x": [...], "z": [...],          shape in world metres (way members chained in order)
-   "bridge": [0/1 per point],        1 where the way is a bridge: Unity runs the deck straight over it
+   "bridge": [0/1/2 per point],      1 where the way is a bridge (Unity runs the deck straight over it), 2 in a tunnel
    "off": [metres per point],        where the vehicle's centre runs, to the right of the shape (buses keep to the
                                      right-hand lane of two-way roads; 0 on one-way roads and tracks)
    "stops": [{"name":..., "d": metres along the shape, "bay": road half-width where the bus pulls into a bay}]}
@@ -222,7 +222,9 @@ def main():
             nodes[o.id] = (xz(o.location.lat, o.location.lon), o.tags.get("name", ""))
         elif o.is_way() and o.id in need_w:
             try:
-                geo[o.id] = ([xz(nd.lat, nd.lon) for nd in o.nodes], 1 if o.tags.get("bridge", "no") != "no" else 0, lane_of(dict(o.tags)))
+                geo[o.id] = ([xz(nd.lat, nd.lon) for nd in o.nodes],
+                             1 if o.tags.get("bridge", "no") != "no" else 2 if o.tags.get("tunnel", "no") not in ("no", "building_passage") else 0,
+                             lane_of(dict(o.tags)))
             except osmium.InvalidLocationError:
                 pass
             if o.tags.get("name"):

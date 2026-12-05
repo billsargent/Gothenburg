@@ -61,7 +61,7 @@ def main():
             n = max(1, math.ceil(math.dist(p, q) / 2))
             for s in range(1, n + 1):
                 P.append((p[0] + (q[0] - p[0]) * s / n, p[1] + (q[1] - p[1]) * s / n))
-                B.append(br[k] and br[k + 1])
+                B.append(br[k + 1] == 2 or bool(br[k] and br[k + 1]))  # in a tunnel when the piece ends in one
         h = [w.H(x, z, land=True) for x, z in P]
         lim = .12 if r["mode"] == "bus" else .08
         for k in range(len(P)):
