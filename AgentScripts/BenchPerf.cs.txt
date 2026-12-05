@@ -16,8 +16,9 @@ public class BenchTmp : MonoBehaviour {
         Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
         var w = GbgWorld.I; while (!w.Ready) yield return null;
         TitleScreen.I.Begin(0); yield return null; while (w.player.frozen || w.Busy) yield return null; yield return new WaitForSeconds(2);
-        TileBuilder.Slowest.Clear();
-        foreach (var (name, x, z) in new[] { ("jarntorget", -985f, -760f), ("korsvagen", 950f, -1200f), ("lindholmen", -1700f, -100f), ("molnlycke", 8600f, -5800f) }) {
+
+        yield return Measure(w, "idle at start", 6);
+        foreach (var (name, x, z) in new[] { ("jarntorget", -985f, -760f), ("korsvagen", 950f, -1200f), ("lindholmen", -1700f, -100f), ("molnlycke", 8600f, -5800f), ("jarntorget again", -985f, -760f) }) {
             w.player.frozen = false; w.player.Teleport(new Vector3(x, Ground.Land(x, z) + 2, z), 0);
             yield return Measure(w, "teleport " + name, 60);
         }
@@ -36,7 +37,7 @@ public class BenchTmp : MonoBehaviour {
 
     IEnumerator Measure(GbgWorld w, string tag, float max) {
         float t0 = Time.time; int frames = 0, slow = 0; float worst = 0; yield return null;
-        while ((w.Busy || Time.time - t0 < 3) && Time.time - t0 < max) { float dt = Time.unscaledDeltaTime; frames++; if (dt > .05f) slow++; worst = Mathf.Max(worst, dt); yield return null; }
-        log.WriteLine($"{tag}: {Time.time - t0:0.0} s, {frames} frames, {slow} over 50 ms, worst {worst * 1000:0} ms, tiles {w.Loaded}");
+        while ((w.Busy || Time.time - t0 < 3) && Time.time - t0 < max) { float dt = Time.unscaledDeltaTime; frames++; if (dt > .05f) slow++; if (dt > .2f) log.WriteLine($"   {tag}: {dt * 1000:0} ms frame at +{Time.time - t0:0.00} s, busy {w.Busy}, tiles {w.Loaded}, gc {System.GC.CollectionCount(0)}, heap {System.GC.GetTotalMemory(false) >> 20} MB"); worst = Mathf.Max(worst, dt); yield return null; }
+        log.WriteLine($"{tag} (gc {System.GC.CollectionCount(0)}): {Time.time - t0:0.0} s, {frames} frames, {slow} over 50 ms, worst {worst * 1000:0} ms, tiles {w.Loaded}");
     }
 }
