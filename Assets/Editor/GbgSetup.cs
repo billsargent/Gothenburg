@@ -73,6 +73,7 @@ public static class GbgSetup {
         L("tyre", null, 1, H("1C1C1E"), .2f, .08f, 0, false, 4);
         L("lamp", null, 1, H("FFF4D8"), .5f, .2f, 0, false);
         L("siglamp", null, 1, W, .6f, .3f, 0, false); // traffic light lamps, lit: the colour comes from the vertices
+        L("streetlamp", null, 1, H("FFE6BC"), .6f, .3f, 0, false); // street lamp glass: glows at night
         // interiors
         L("floorwood", "white_planks_clean", 2.4f, new Color(.78f, .56f, .38f), .45f, .25f);
         L("floortile", "rectangular_facade_tiles", 2.4f, new Color(1.12f, 1.1f, 1.05f), .55f, .3f, .15f);
@@ -92,6 +93,7 @@ public static class GbgSetup {
         vw.SetFloat("_SpecularHighlights", 0); vw.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); Save(vw, "vwindow");
         AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/water.mat").SetFloat("_Wind", -1);
         AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/siglamp.mat").SetFloat("_Emission", 1.1f);
+        AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/streetlamp.mat").SetFloat("_NightEmission", 4.5f);
         // windows
         var ws = Shader.Find("City/Window");
         var w = new Material(ws); w.SetFloat("_RoomDepth", 1.2f); Save(w, "win");
