@@ -157,6 +157,22 @@ POI_SKIP = {"parking", "bench", "waste_basket", "bicycle_parking", "recycling", 
             "artwork", "information", "picnic_table", "viewpoint", "playground", "pitch", "park", "garden", "yes", "mall"}
 
 
+def control_of(tags):
+    """Traffic lights and pedestrian crossings, for the cars in Unity: "highway=traffic_signals" (a signal for cars,
+    at a junction or a crossing), "crossing=traffic_signals" (a pedestrian crossing with lights) and
+    "crossing=zebra" (a marked crossing where cars give way to people on foot; Swedish övergångsställe)."""
+    hw, cr = tags.get("highway"), tags.get("crossing")
+    kind = None
+    if hw == "traffic_signals":
+        kind = "highway=traffic_signals"
+    elif hw == "crossing" or tags.get("footway") == "crossing":
+        if cr == "traffic_signals":
+            kind = "crossing=traffic_signals"
+        elif cr in ("zebra", "marked", "uncontrolled") or tags.get("crossing_ref") == "zebra" or                 tags.get("crossing:markings") in ("zebra", "yes", "ladder"):
+            kind = "crossing=zebra"
+    return dict(kind=kind, name="", level=0) if kind else None
+
+
 def poi_of(tags):
     """Named businesses and places you can go into: 'shop=clothes', 'amenity=cafe', ..."""
     if not tags.get("name") or tags.get("disused") or tags.get("building") and not any(k in tags for k in POI_KEYS):
@@ -342,6 +358,8 @@ def main():
                 q = dict(kind="artwork=" + tags["artwork_type"], name=tags.get("name") or "", level=0)
             if not q and tags.get("natural") == "tree":
                 q = dict(kind=tree_kind(tags), name="", level=0)
+            if not q:
+                q = control_of(tags)
             if q:
                 x, z = xz(loc.lat, loc.lon)
                 t = T(tile_of(x, z))

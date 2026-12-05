@@ -20,11 +20,41 @@ public class BenchTmp : MonoBehaviour {
         yield return new WaitForSeconds(3);
         TitleScreen.I.Begin(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
         yield return Shot("start_brunnsparken");
-        foreach (var (tag, hour, wk, x, z, yaw, up, down) in new[] { ("t1100_far_east", 11f, Weather.Kind.Clear, 900f, -1300f, 100f, 70f, 8f), ("t1100_far_molnlycke", 11f, Weather.Kind.Clear, 8600f, -5800f, 250f, 60f, 10f), ("t1800_sodra", 18f, Weather.Kind.Clear, 760f, -1150f, 160f, 1.7f, -2f), ("t1800_above", 18f, Weather.Kind.Clear, 700f, -1000f, 160f, 45f, 25f), ("t2100_rain_sodra", 21f, Weather.Kind.Rain, 760f, -1150f, 160f, 1.7f, -2f) }) {
-            tr.clock = hour * 3600; Weather.I.kind = wk; Weather.I.chosen = true; Weather.I.Snap();
+        var tf = Object.FindFirstObjectByType<Traffic>();
+        tr.clock = 12 * 3600; Weather.I.kind = Weather.Kind.Clear; Weather.I.chosen = true; Weather.I.Snap();
+        // #15: the big junctions with arrows, a zebra with the player on it, a pedestrian light
+        foreach (var (tag, x, z, yaw, up, down) in new[] { ("korsvagen_above", 998f, -1196f, 0f, 45f, 40f), ("jarntorget_above", -992f, -731f, 90f, 40f, 40f) }) {
             yield return View(w, tag, x, z, yaw, up, down);
-            log.WriteLine($"{tag}: sun {Sky.I.Elevation:0.0} deg, night {Sky.I.Night:0.00}, lamps {w.Lamps().Count()}");
+            log.WriteLine($"{tag}: {tf.Stats()}; transit holding {tr.Holding()}");
         }
+        yield return View(w, "korsvagen_ground", 998f, -1196f, 0f, 1.7f, 0f);
+        yield return Signal(w, "korsvagen_signal");
+        log.WriteLine($"korsvagen after: {tf.Stats()}; transit holding {tr.Holding()}");
+        // stand on a zebra crossing and look along the road
+        w.player.frozen = false; w.player.Teleport(new Vector3(-12, Ground.Land(-12, -137) + 1, -137), 0);
+        { float t0 = Time.time; while ((w.Busy) && Time.time - t0 < 30) yield return null; }
+        for (int k = 0; k < 4; k++) {
+            yield return new WaitForSeconds(8);
+            var pp = w.player.transform.position; int still = 0, near = 0;
+            foreach (var r in Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None)) if (r.name.StartsWith("car ")) { float d = (r.transform.position - pp).magnitude; if (d < 25) { near++; } }
+            log.WriteLine($"zebra t{k}: cars within 25 m {near}; {tf.Stats()}");
+        }
+        w.player.frozen = true; w.player.Teleport(new Vector3(-12, Ground.Land(-12, -137) + 1, -137), 0);
+        w.player.cam.transform.localRotation = Quaternion.Euler(12, 0, 0); yield return Shot("zebra_n");
+        w.player.cam.transform.localRotation = Quaternion.Euler(12, 180, 0); yield return Shot("zebra_s");
+        w.player.cam.transform.localRotation = Quaternion.identity; w.player.frozen = false;
+        yield return View(w, "pedlight_above", 146f, 169f, 0f, 30f, 45f);
+        // #16: bus bays inside the inner city and on Hisingen, with their poles and shelters
+        foreach (var (tag, x, z, yaw, up, down) in new[] { ("bay_utlandagatan", 1085f, -1950f, 1f, 9f, 22f), ("bay_gasverket", 977f, 1302f, 65f, 9f, 22f), ("bay_helenevik", 5046f, -4408f, 178f, 9f, 22f) })
+            yield return View(w, tag, x, z, yaw, up, down);
+        // #7: the Mölnlycke rail bridge and the tram viaduct by Centralen
+        yield return View(w, "rail_molnlycke", 8720f, -5990f, 25f, 4f, 2f);
+        yield return View(w, "tram_viaduct", 130f, 700f, 270f, 6f, 4f);
+        // traffic over a minute at Järntorget: lane changes, passes, vehicles held at lights
+        yield return View(w, "jarntorget_ground", -992f, -731f, 90f, 1.7f, 0f);
+        yield return Signal(w, "jarntorget_arrows");
+        for (int k = 0; k < 9; k++) { yield return new WaitForSeconds(10); log.WriteLine($"jarntorget t{k}: {HeadTest(tf, w.player.transform.position)}; transit holding {tr.Holding()}, held frames {tr.HeldFrames}\n{Probe(tr, tf)}"); }
+        yield return Shot("jarntorget_ground2");
         log.WriteLine("perf " + string.Join(", ", TileBuilder.Slowest.Select(kv => $"{kv.Key} {kv.Value:0}")));
         log.WriteLine("done"); log.Close();
         Application.Quit();
@@ -115,14 +145,44 @@ public class BenchTmp : MonoBehaviour {
 
     IEnumerator Signal(GbgWorld w, string tag) {
         var pl = w.player.transform.position;
-        var poles = GameObject.FindObjectsByType<MeshFilter>(FindObjectsSortMode.None).Where(r => r.name == "signal pole").ToList();
+        var poles = GameObject.FindObjectsByType<MeshFilter>(FindObjectsSortMode.None).Where(r => r.name.StartsWith("signal pole")).ToList();
         log.WriteLine($"signal poles shown: {poles.Count}");
-        var s = poles.OrderBy(r => (r.transform.position - pl).sqrMagnitude).FirstOrDefault();
+        var s = poles.OrderBy(r => (r.name.EndsWith("arrows") ? 0 : 1e6f) + (r.transform.position - pl).sqrMagnitude).FirstOrDefault();
         if (s == null) yield break;
         var f = s.transform.forward; var cp = s.transform.position + f * 14 + Vector3.Cross(Vector3.up, f) * 3;
         w.player.frozen = true; w.player.Teleport(new Vector3(cp.x, s.transform.position.y + .2f, cp.z), Mathf.Atan2(-f.x, -f.z) * Mathf.Rad2Deg - 10);
         w.player.cam.transform.localRotation = Quaternion.Euler(-6, 0, 0);
         yield return Shot(tag); yield return new WaitForSeconds(20); yield return Shot(tag + "2"); w.player.frozen = false;
+    }
+
+    // StopAhead from 20 m before each head near the player: the distance while the head is red, else infinity
+    static string HeadTest(Traffic tf, Vector3 near) {
+        var g = typeof(Traffic).GetField("g", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(tf);
+        var sigs = (System.Collections.IList)g.GetType().GetField("signals").GetValue(g);
+        int tested = 0, red = 0; var sb = new System.Text.StringBuilder();
+        foreach (var sg in sigs) {
+            var sp = (Vector3)sg.GetType().GetField("p").GetValue(sg); if ((sp - near).sqrMagnitude > 300 * 300) continue;
+            var heads = (System.Collections.IList)sg.GetType().GetField("heads").GetValue(sg);
+            foreach (var h in heads) {
+                var t = h.GetType(); var e = t.GetField("Item2").GetValue(h); var line = (Vector3)t.GetField("Item3").GetValue(h);
+                var dir = (Vector3)e.GetType().GetField("dir").GetValue(e);
+                float got = tf.StopAhead(line - dir * 20, dir, 45); tested++; if (!float.IsInfinity(got)) red++;
+                if (tested <= 4) sb.Append($" {got:0.0}");
+            }
+        }
+        return $"head test: {tested} heads, {red} red now, first:{sb}";
+    }
+
+    static string Probe(Transit tr, Traffic tf) {
+        var live = (System.Collections.IDictionary)typeof(Transit).GetField("live", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(tr);
+        var sb = new System.Text.StringBuilder(); int n = 0, fin = 0;
+        foreach (var v in live.Values) {
+            var parts = (Transform[])v.GetType().GetField("parts").GetValue(v); var r = (Transit.Route)v.GetType().GetField("r").GetValue(v);
+            var front = parts[0]; var f = front.forward; f.y = 0; var tip = front.position + front.forward * (r.sectionLen * .5f);
+            float line = tf.StopAhead(tip, f, 200); n++; if (!float.IsInfinity(line)) fin++;
+            if (n <= 6) sb.Append($"   {r.mode} {r.line} at {tip.x:0},{tip.z:0} heading {f.x:0.0},{f.z:0.0}: red line in {line:0} m, d {v.GetType().GetField("d").GetValue(v)}\n");
+        }
+        return $"   live {n}, red line within 200 m for {fin}\n" + sb;
     }
 
     IEnumerator Shot(string name) {

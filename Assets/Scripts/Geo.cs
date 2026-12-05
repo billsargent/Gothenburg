@@ -44,6 +44,14 @@ public static class Geo {
     }
 
     /// Distance from p to the nearest edge of a closed ring.
+    /// Whether segments ab and cd cross, and where.
+    public static bool SegIntersect(Vector2 a, Vector2 b, Vector2 c, Vector2 d, out Vector2 x) {
+        x = default; var r = b - a; var s = d - c; float den = r.x * s.y - r.y * s.x;
+        if (Mathf.Abs(den) < 1e-6f) return false;
+        var q = c - a; float t = (q.x * s.y - q.y * s.x) / den, u = (q.x * r.y - q.y * r.x) / den;
+        if (t < 0 || t > 1 || u < 0 || u > 1) return false;
+        x = a + r * t; return true;
+    }
     public static float SegDistRing(Vector2[] r, Vector2 p) { float d = float.MaxValue; for (int k = 0, m = r.Length - 1; k < r.Length; m = k++) d = Mathf.Min(d, SegDist(p, r[m], r[k])); return d; }
     public static float SegDist(Vector2 p, Vector2 a, Vector2 b) {
         var ab = b - a; float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude)); return Vector2.Distance(p, a + ab * t);
