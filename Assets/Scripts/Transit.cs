@@ -22,7 +22,14 @@ public class Transit : MonoBehaviour {
     public double clock = 15 * 3600; // seconds since midnight; the lighting is set for 15:00
     public float timeScale = 1;
 
-    class Vehicle { public Route r; public int k; public GameObject root; public Transform[] parts; public bool seen; }
+    /// A shown vehicle. d is where it really is: the timetable's distance, except that it holds at red lights
+    /// (Traffic.StopAhead) and then catches up a little faster than it cruises; -1 before it is first placed.
+    class Vehicle { public Route r; public int k; public GameObject root; public Transform[] parts; public bool seen; public float d = -1, stopAt = -1; }
+    /// The stop a shown vehicle stands at now, or -1: the timetable says it is at the stop and it has got there.
+    int AtStop(Vehicle v) {
+        var (ds, at) = Where(v.r, (float)(clock - Departure(v.r, v.k)));
+        return at >= 0 && (v.d < 0 || v.d >= ds - 1f) ? at : -1;
+    }
     readonly Dictionary<(Route, int), Vehicle> live = new();
     readonly Stack<Vehicle> spare = new();
 
@@ -214,12 +221,14 @@ public class Transit : MonoBehaviour {
             for (int k = k0; k <= k1; k++) {
                 float e = (float)(clock - Departure(r, k));
                 var (d, _) = Where(r, e);
+                live.TryGetValue((r, k), out var veh);
+                if (veh != null && veh.d >= 0 && veh.d < d) d = Follow(veh, d);
                 var head = At(r, d);
                 bool mine = Riding != null && Riding.r == r && Riding.k == k; // the ride keeps going wherever it is
                 if (!mine && (new Vector2(head.x, head.z) - c).sqrMagnitude > rad * rad) continue;
                 if (!mine && !GbgWorld.I.IsLoaded(head)) continue;
-                if (!live.TryGetValue((r, k), out var veh)) live[(r, k)] = veh = Take(r, k);
-                veh.seen = true; Place(veh, d);
+                if (veh == null) live[(r, k)] = veh = Take(r, k);
+                veh.seen = true; veh.d = d; Place(veh, d);
             }
         }
         var gone = new List<(Route, int)>();
@@ -227,6 +236,33 @@ public class Transit : MonoBehaviour {
         foreach (var key in gone) { var v = live[key]; live.Remove(key); v.root.SetActive(false); Destroy(v.root); }
         if (Riding != null && !Riding.seen) Leave();
         UpdateRide();
+    }
+
+    /// Where a shown vehicle goes this frame when the timetable has it at 'sched', further on: towards it at up to
+    /// a quarter over its cruising speed, but not past the stop line of a red light ahead. A vehicle that has fallen
+    /// far behind (time skipped ahead) jumps to the timetable.
+    float Follow(Vehicle v, float sched) {
+        if (sched - v.d > 150) return sched;
+        var r = v.r; bool tram = r.mode == "tram";
+        float step = (tram ? 11f : 12.5f) * 1.25f * Time.deltaTime * Mathf.Max(1, timeScale);
+        float to = Mathf.Min(sched, v.d + step);
+        if (Traffic.I != null && v.parts.Length > 0) {
+            var front = v.parts[0]; var f = front.forward; f.y = 0;
+            var tip = front.position + front.forward * (r.sectionLen * .5f);
+            // a red light ahead sets a stop line, which holds until the light turns green; looked at from 12 m back so
+            // the line still counts when the vehicle is right at it
+            if (v.stopAt >= 0) {
+                float again = Traffic.I.StopAhead(tip - f.normalized * 12, f, 60);
+                if (float.IsInfinity(again) || Mathf.Abs(again - 12 - (v.stopAt + 1.5f - v.d)) > 6) v.stopAt = -1;
+            }
+            if (v.stopAt < 0) { float line = Traffic.I.StopAhead(tip, f, 45); if (!float.IsInfinity(line)) v.stopAt = v.d + line - 1.5f; }
+            if (v.stopAt >= 0) {
+                float left = Mathf.Max(0, v.stopAt - v.d); // brake to the line at about 1.2 m/s2
+                to = Mathf.Min(to, v.d + Mathf.Min(left, Mathf.Sqrt(2 * 1.2f * left) * Time.deltaTime * Mathf.Max(1, timeScale) + .01f));
+                if (left < 3) HeldFrames++;
+            }
+        }
+        return Mathf.Max(v.d, to);
     }
 
     Vehicle Take(Route r, int k) {
@@ -268,6 +304,10 @@ public class Transit : MonoBehaviour {
     Vehicle Riding; float rideYaw, ridePitch; int lastStop = -1;
     public bool IsRiding => Riding != null;
     public int LiveCount => live.Count;
+    /// Frames in which a shown bus or tram was held back by a red light (for the log).
+    public int HeldFrames;
+    /// Shown vehicles behind their timetable just now (held at a light or catching up after one).
+    public int Holding() { int n = 0; foreach (var v in live.Values) if (v.d >= 0 && v.d < Where(v.r, (float)(clock - Departure(v.r, v.k))).d - 2) n++; return n; }
     public string RideInfo { get; private set; } = "";
     public string Hint { get; private set; } = "";
 
@@ -275,7 +315,7 @@ public class Transit : MonoBehaviour {
     Vehicle Boardable(Vector3 p) {
         Vehicle best = null; float bd = 5;
         foreach (var v in live.Values) {
-            var (_, at) = Where(v.r, (float)(clock - Departure(v.r, v.k)));
+            int at = AtStop(v);
             if (at < 0 || at == v.r.stopD.Length - 1) continue;
             // distance to the vehicle's whole length, not just the middle of each section, so you can board at any door
             foreach (var part in v.parts) {
@@ -289,14 +329,22 @@ public class Transit : MonoBehaviour {
 
     static Route r(Vehicle v) => v.r;
 
-    /// Every shown tram section and bus as (centre, forward, half length), for cars to keep clear of.
-    public void Obstacles(List<(Vector3 p, Vector3 f, float half)> o) {
-        foreach (var v in live.Values) foreach (var part in v.parts) if (part.gameObject.activeSelf) o.Add((part.position, part.forward, v.r.sectionLen * .5f));
+    /// Every shown tram section and bus as (centre, forward, half length, standing at a stop in the traffic lane),
+    /// for cars to keep clear of (and pull out round); and the tram sections (front first) for cars at the tracks.
+    public void Obstacles(List<(Vector3 p, Vector3 f, float half, bool still)> o, List<(Vector3 p, Vector3 f, bool front, bool still)> trams) {
+        foreach (var v in live.Values) {
+            int at = AtStop(v); bool still = v.r.mode == "bus" && at >= 0 && v.r.stopBay[at] <= 0;
+            for (int s = 0; s < v.parts.Length; s++) {
+                var part = v.parts[s]; if (!part.gameObject.activeSelf) continue;
+                o.Add((part.position, part.forward, v.r.sectionLen * .5f, still));
+                if (v.r.mode == "tram") trams.Add((part.position, part.forward, s == 0, at >= 0));
+            }
+        }
     }
 
     /// Vehicles shown now: where they are and the stop they stand at (-1 when moving). For tests and the map.
     public IEnumerable<(string mode, string line, string dest, Vector3 pos, int atStop)> Live() {
-        foreach (var v in live.Values) { var (_, at) = Where(v.r, (float)(clock - Departure(v.r, v.k))); yield return (v.r.mode, v.r.line, v.r.dest, v.parts[0].position, at); }
+        foreach (var v in live.Values) yield return (v.r.mode, v.r.line, v.r.dest, v.parts[0].position, AtStop(v));
     }
     /// Board the vehicle in reach, as E does. False when none is standing at a stop within reach.
     public bool TryBoard() {
@@ -317,7 +365,7 @@ public class Transit : MonoBehaviour {
             if (cand != null && e) Board(cand);
             return;
         }
-        var r = Riding.r; var (d, at) = Where(r, (float)(clock - Departure(r, Riding.k)));
+        var r = Riding.r; float d = Riding.d; int at = AtStop(Riding);
         int next = System.Array.FindIndex(r.stopD, sd => sd > d + .5f);
         RideInfo = $"{(r.mode == "tram" ? "Spårvagn" : "Buss")} {r.line} mot {r.dest}   " + (at >= 0 ? $"Hållplats: {r.stopNames[at]}" : next >= 0 ? $"Nästa: {r.stopNames[next]}" : "");
         Hint = at >= 0 ? "E: get off" : "";

@@ -14,6 +14,7 @@ public class GbgWorld : MonoBehaviour {
     public IEnumerable<TileBuilder.Lane> Lanes() { foreach (var r in loaded.Values) foreach (var l in r.lanes) yield return l; }
     public IEnumerable<TileBuilder.Door> Doors() { foreach (var r in loaded.Values) foreach (var d in r.doors) yield return d; }
     public IEnumerable<GbgTile.Stop> Stops() { foreach (var r in loaded.Values) foreach (var s in r.stops) yield return s; }
+    public IEnumerable<(Vector2 p, string kind)> TrafficControls() { foreach (var r in loaded.Values) foreach (var c in r.controls) yield return c; }
     public IEnumerable<Vector3> Lamps() { foreach (var r in loaded.Values) foreach (var l in r.lamps) yield return l; }
     public bool IsLoaded(Vector3 p) => loaded.ContainsKey(TileAt(p));
     public Walker player;
