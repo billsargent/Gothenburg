@@ -45,7 +45,7 @@ public class GbgWorld : MonoBehaviour {
         player = pg.AddComponent<Walker>(); player.cam = cam; player.frozen = true;
         cam.transform.SetParent(pg.transform, false); cam.transform.localPosition = new Vector3(0, 1.64f, 0); cam.transform.localRotation = Quaternion.identity;
 
-        _ = TreeSet.Ready; CarModels.Preload(); // load the models and materials once, before the first tile
+        _ = TreeSet.Ready; CarModels.Preload(); _ = Mats.Font; // load the models, materials and sign font once, before the first tile (the font alone takes ~140 ms)
         gameObject.AddComponent<Transit>(); gameObject.AddComponent<Interiors>(); traffic = gameObject.AddComponent<Traffic>();
         bool title = !System.Environment.CommandLine.Contains("-notitle");
         if (title) gameObject.AddComponent<TitleScreen>();

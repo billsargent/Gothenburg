@@ -1083,7 +1083,7 @@ public static partial class TileBuilder {
 
     public static float TextWidth(string s, float letter) {
         var f = Mats.Font; float sc = letter / (Mats.FontSize * .72f), w = 0;
-        foreach (var ch in s) if (f.GetCharacterInfo(ch, out var ci, Mats.FontSize, FontStyle.Bold)) w += ci.advance * sc;
+        foreach (var ch in s) if (Mats.Glyph(ch, out var ci)) w += ci.advance * sc;
         return w;
     }
 
@@ -1096,7 +1096,7 @@ public static partial class TileBuilder {
             var o = c + n * .025f - right * w * .5f - Vector3.up * letter * .5f;
             float x = 0;
             foreach (var ch in s) {
-                if (!f.GetCharacterInfo(ch, out var ci, Mats.FontSize, FontStyle.Bold)) continue;
+                if (!Mats.Glyph(ch, out var ci)) continue;
                 Vector3 bl = o + right * ((x + ci.minX) * sc) + Vector3.up * (ci.minY * sc), tl = o + right * ((x + ci.minX) * sc) + Vector3.up * (ci.maxY * sc);
                 Vector3 tr = o + right * ((x + ci.maxX) * sc) + Vector3.up * (ci.maxY * sc), br = o + right * ((x + ci.maxX) * sc) + Vector3.up * (ci.minY * sc);
                 b.Quad("text", bl, tl, tr, br, ci.uvBottomLeft, ci.uvTopLeft, ci.uvTopRight, ci.uvBottomRight, ink);

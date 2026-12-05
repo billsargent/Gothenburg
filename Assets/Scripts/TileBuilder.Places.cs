@@ -26,11 +26,11 @@ public static partial class TileBuilder {
         // heights: building parts inside the mall give each block its own height
         float baseH = Mathf.Clamp(b.height * .5f, 9, 16);
         var h = new float[nu * nv]; var corr = new bool[nu * nv];
-        for (int j = 0; j < nv; j++) for (int i = 0; i < nu; i++) {
-            var c = W(i + .5f, j + .5f); if (!Geo.Inside(outer, c)) continue;
-            float hh = baseH; foreach (var p in inner) if (Geo.Inside(p.rings[0], c)) hh = Mathf.Max(hh == baseH ? 0 : hh, p.height);
-            h[j * nu + i] = Mathf.Max(hh, 6);
-        }
+        // scanline fills of the outline and of each part (cell centres), not a polygon test per cell: Nordstan is ~300k cells
+        Vector2[] ToUV(Vector2[] r) { var o2 = new Vector2[r.Length]; for (int k = 0; k < r.Length; k++) o2[k] = UV(r[k]); return o2; }
+        var partH = new float[nu * nv]; System.Array.Fill(partH, -1f);
+        foreach (var p in inner) { float ph = Mathf.Max(p.height, 0); ScanCells(ToUV(p.rings[0]), nu, nv, q => partH[q] = Mathf.Max(partH[q], ph)); }
+        ScanCells(ToUV(outer), nu, nv, q => h[q] = Mathf.Max(partH[q] >= 0 ? partH[q] : baseH, 6));
         // indoor streets: pedestrian streets and indoor footways through the outline
         int carved = 0;
         foreach (var r in t.roads) {
@@ -130,6 +130,21 @@ public static partial class TileBuilder {
         }
         bld.yOff = win.yOff = shop.yOff = 0;
         return true;
+    }
+
+    /// Calls cell(j * nu + i) for every cell whose centre (i + .5, j + .5) is inside ring r (even-odd), r in cell units.
+    static void ScanCells(Vector2[] r, int nu, int nv, System.Action<int> cell) {
+        float y0 = float.MaxValue, y1 = float.MinValue; foreach (var p in r) { y0 = Mathf.Min(y0, p.y); y1 = Mathf.Max(y1, p.y); }
+        var xs = new List<float>();
+        for (int j = Mathf.Max(0, Mathf.FloorToInt(y0)); j <= Mathf.Min(nv - 1, Mathf.CeilToInt(y1)); j++) {
+            float y = j + .5f; xs.Clear();
+            for (int k = 0, m = r.Length - 1; k < r.Length; m = k++) { Vector2 a = r[m], c = r[k]; if ((a.y > y) != (c.y > y)) xs.Add(a.x + (y - a.y) * (c.x - a.x) / (c.y - a.y)); }
+            xs.Sort();
+            for (int k = 0; k + 1 < xs.Count; k += 2) {
+                int i0 = Mathf.Max(0, Mathf.CeilToInt(xs[k] - .5f)), i1 = Mathf.Min(nu - 1, Mathf.FloorToInt(xs[k + 1] - .5f));
+                for (int i = i0; i <= i1; i++) cell(j * nu + i);
+            }
+        }
     }
 
     // ================================================================ shop fronts on ordinary buildings
