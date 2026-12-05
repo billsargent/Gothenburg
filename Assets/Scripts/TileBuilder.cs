@@ -17,7 +17,7 @@ public static partial class TileBuilder {
     public static readonly string[] Layers = { "pave", "grass", "cobble", "gravel", "sand", "rock" };
     const byte LPave = 0, LGrass = 1, LCobble = 2, LGravel = 3, LSand = 4, LRock = 5;
 
-    public class Lane { public Vector3[] pts; public string kind; public float width; public bool oneway; }
+    public class Lane { public Vector3[] pts; public string kind; public float width; public bool oneway, ring; }
     public class Result {
         public GameObject go; public Terrain terrain; public readonly List<(Vector2 a, Vector2 b, string name)> named = new();
         public readonly List<Lane> lanes = new(); // drivable road centre lines with their surface heights, for traffic
@@ -105,7 +105,7 @@ public static partial class TileBuilder {
             if (k is not ("footway" or "path" or "steps" or "cycleway" or "track" or "pedestrian")) {
                 foreach (var x in xings) if (LineDist(r.pts, x) < r.width * .5f + .5f) Zebra(buf, pts, hs, x, r.width);
                 var p3 = new Vector3[pts.Length]; for (int q = 0; q < pts.Length; q++) p3[q] = new(pts[q].x, hs[q], pts[q].y);
-                res.lanes.Add(new Lane { pts = p3, kind = k, width = r.width, oneway = (r.flags & GbgTile.FOneway) != 0 });
+                res.lanes.Add(new Lane { pts = p3, kind = k, width = r.width, oneway = (r.flags & GbgTile.FOneway) != 0, ring = (r.flags & GbgTile.FRoundabout) != 0 });
             }
             if (bridge) { bridgeLines.Add((r.pts, r.width)); BridgeSides(bridges, pts, r.width, hs, OverSea(pts)); }
             if (r.name != null && k is not ("footway" or "path" or "steps" or "cycleway" or "service" or "track")) for (int q = 0; q + 1 < r.pts.Length; q++) res.named.Add((r.pts[q], r.pts[q + 1], r.name));

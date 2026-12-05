@@ -12,7 +12,7 @@ public class GbgTile {
     public static readonly string[] AreaKinds = { "other", "water", "park", "grass", "wood", "residential", "commercial", "industrial", "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock" };
     public static readonly string[] RoofKinds = { "flat", "gabled", "hipped", "pyramidal", "skillion", "dome", "mansard", "gambrel", "other" };
     public static readonly string[] StopKinds = { "other", "tram", "bus", "ferry", "rail" };
-    public const int FBridge = 1, FTunnel = 2, FOneway = 4, FIndoor = 16, PIndoor = 1;
+    public const int FBridge = 1, FTunnel = 2, FOneway = 4, FIndoor = 16, FRoundabout = 32, PIndoor = 1;
 
     public class Road { public int kind, flags, layer, lanes; public float width; public string name; public float h0 = float.NaN, h1 = float.NaN; public Vector2[] pts; public string Kind => RoadKinds[kind]; }
     public class Rail { public int kind, flags, layer; public string name; public float h0 = float.NaN, h1 = float.NaN; public Vector2[] pts; public string Kind => RailKinds[kind]; }
