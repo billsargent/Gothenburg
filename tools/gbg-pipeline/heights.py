@@ -682,6 +682,15 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3, soft=None, tile_size=
         over.append(o)
     print(f"  {sum(int(o.sum()) for o in over)} bridge points over a road or track")
 
+    # cells within 10 m of a railway on the ground: footways laid in alongside leave them to the track
+    railside = np.zeros(land.shape, bool)
+    for (grade, rank, half, P, ds), sp in zip(dense, spans):
+        if rank != RANK["rail"]:
+            continue
+        for k in np.flatnonzero(~sp):
+            ci, cj = int(round((P[k, 0] - x0) / step)), int(round((P[k, 1] - z0) / step))
+            railside[max(0, cj - 1):cj + 2, max(0, ci - 1):ci + 2] = True
+
     ker = np.array([1, 2, 3, 4, 3, 2, 1], np.float32)
     changed = 0
     for _ in range(passes):
@@ -740,7 +749,7 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3, soft=None, tile_size=
             # the 25 m of ground before a bridge is its abutment: it holds against whatever the bridge passes over
             # (a motorway in a cutting would otherwise dig away the ground the ramp runs up on)
             boost = np.zeros(len(P), np.float32)
-            if sp.any():
+            if sp.any() and rank >= 1:  # not for footbridges: their ramps would win over a railway alongside
                 sa = arc[sp]
                 for k in np.flatnonzero(~sp):
                     if np.min(np.abs(sa - arc[k])) < 25:
@@ -754,7 +763,8 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3, soft=None, tile_size=
             for k in range(0, len(P)):
                 if diff[k] < .25 or (k % 2 and diff[k] < 2):
                     continue
-                reach = half + 4 + min(30, 6 + 1.5 * diff[k])
+                core = half + 4
+                reach = core + min(30, 6 + 1.5 * diff[k])
                 ci, cj = (P[k, 0] - x0) / step, (P[k, 1] - z0) / step
                 r = int(reach / step) + 1
                 a0, a1 = max(0, int(ci) - r), min(nx, int(ci) + r + 2)
@@ -763,9 +773,11 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3, soft=None, tile_size=
                     continue
                 X, Z = np.meshgrid(gx[a0:a1], gz[b0:b1])
                 d = np.hypot(X - P[k, 0], Z - P[k, 1])
-                w = np.clip(1 - (d - half - 4) / (reach - half - 4), 0, 1).astype(np.float32)
+                w = np.clip(1 - (d - core) / (reach - core), 0, 1).astype(np.float32)
                 sc = np.where(w >= .999, 10 + rank + boost[k] - .005 * d, w * rank)  # a line's own corridor beats any other line's blend zone; between twins the nearer line
                 own = sc > best[b0:b1, a0:a1]
+                if rank < 1:  # a footway laid in must not tilt the ground under a railway next to it
+                    own &= ~railside[b0:b1, a0:a1]
                 best[b0:b1, a0:a1] = np.where(own, sc, best[b0:b1, a0:a1])
                 tgt[b0:b1, a0:a1] = np.where(own, h[k], tgt[b0:b1, a0:a1])
                 wt[b0:b1, a0:a1] = np.where(own, w, wt[b0:b1, a0:a1])

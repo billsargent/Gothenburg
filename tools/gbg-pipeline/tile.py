@@ -472,10 +472,12 @@ def main():
     tile_heights(tiles, TILE, G.HN, G.AREA_KINDS.index("water"))
 
     os.makedirs(a.out, exist_ok=True)
+    keep = {f"t_{k[0]}_{k[1]}.bin" for k, v in tiles.items() if v}
     for old in os.listdir(a.out):
         if old.startswith("t_") and old.endswith(".bin"):
             os.remove(os.path.join(a.out, old))
-            if os.path.exists(os.path.join(a.out, old + ".meta")):
+            # a tile written again keeps its .meta (Unity would otherwise give it a new GUID)
+            if old not in keep and os.path.exists(os.path.join(a.out, old + ".meta")):
                 os.remove(os.path.join(a.out, old + ".meta"))
     index = []
     for key, t in sorted((k, v) for k, v in tiles.items() if v):
