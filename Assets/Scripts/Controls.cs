@@ -8,7 +8,7 @@ public static class Controls {
         (Act.Forward,"Walk forward / accelerate",Key.W,None),(Act.Back,"Walk back / reverse",Key.S,None),(Act.Left,"Step left / steer left",Key.A,None),(Act.Right,"Step right / steer right",Key.D,None),
         (Act.Run,"Jog",Key.LeftShift,(int)GamepadButton.LeftStick),(Act.Jump,"Jump",Key.Space,(int)GamepadButton.South),(Act.Use,"Use / talk / buy / machine action",Key.E,(int)GamepadButton.West),
         (Act.Drive,"Get in or out of a vehicle",Key.F,(int)GamepadButton.North),(Act.Phone,"Phone",Key.J,(int)GamepadButton.DpadUp),(Act.Map,"Map",Key.M,(int)GamepadButton.Select),
-        (Act.Minimap,"Show or hide the minimap",Key.N,None),(Act.Photo,"Photo mode",Key.P,None),(Act.SkipTime,"Skip ahead three hours",Key.T,None),(Act.Weather,"Change the weather",Key.Y,None),
+        (Act.Minimap,"Show or hide the minimap",Key.N,None),(Act.Photo,"Photo mode",Key.P,None),(Act.SkipTime,"Skip ahead an hour",Key.T,None),(Act.Weather,"Change the weather",Key.Y,None),
         (Act.Brake,"Handbrake",Key.Space,(int)GamepadButton.South),(Act.Horn,"Horn",Key.H,(int)GamepadButton.LeftStick),(Act.Camera,"Switch driving camera",Key.C,(int)GamepadButton.RightStick),
         (Act.Siren,"Siren (emergency vehicles)",Key.G,(int)GamepadButton.DpadDown),(Act.Rotate,"Rotate furniture / raise or lower implement",Key.R,(int)GamepadButton.RightShoulder),(Act.Remove,"Pick up furniture / farm tool action",Key.X,(int)GamepadButton.East)};
     static readonly Dictionary<Act,Key> keys=new(); static readonly Dictionary<Act,int> pads=new();

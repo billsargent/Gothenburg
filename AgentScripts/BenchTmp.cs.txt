@@ -20,13 +20,11 @@ public class BenchTmp : MonoBehaviour {
         yield return new WaitForSeconds(3);
         TitleScreen.I.Begin(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
         yield return Shot("start_brunnsparken");
-        yield return View(w, "hjalmar_ramp", -500, 1480, 300, 3, 0);
-        yield return View(w, "hjalmar_side", -470, 1560, 230, 12, 12);
-        yield return View(w, "quay_high", -1600, -100, 0, 160, 90);
-        foreach (var te in Terrain.activeTerrains) te.heightmapPixelError = 1;
-        yield return View(w, "quay_high_pe1", -1600, -100, 0, 160, 90);
-        foreach (var te in Terrain.activeTerrains) te.heightmapPixelError = 2;
-        yield return View(w, "quay_mid", -1600, -100, 0, 60, 60);
+        foreach (var (tag, hour, wk, x, z, yaw, up, down) in new[] { ("t1100_far_east", 11f, Weather.Kind.Clear, 900f, -1300f, 100f, 70f, 8f), ("t1100_far_molnlycke", 11f, Weather.Kind.Clear, 8600f, -5800f, 250f, 60f, 10f), ("t1800_sodra", 18f, Weather.Kind.Clear, 760f, -1150f, 160f, 1.7f, -2f), ("t1800_above", 18f, Weather.Kind.Clear, 700f, -1000f, 160f, 45f, 25f), ("t2100_rain_sodra", 21f, Weather.Kind.Rain, 760f, -1150f, 160f, 1.7f, -2f) }) {
+            tr.clock = hour * 3600; Weather.I.kind = wk; Weather.I.chosen = true; Weather.I.Snap();
+            yield return View(w, tag, x, z, yaw, up, down);
+            log.WriteLine($"{tag}: sun {Sky.I.Elevation:0.0} deg, night {Sky.I.Night:0.00}, lamps {w.Lamps().Count()}");
+        }
         log.WriteLine("perf " + string.Join(", ", TileBuilder.Slowest.Select(kv => $"{kv.Key} {kv.Value:0}")));
         log.WriteLine("done"); log.Close();
         Application.Quit();
