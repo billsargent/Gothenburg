@@ -169,6 +169,12 @@ def poi_of(tags):
     return None
 
 
+def tree_kind(tags):
+    """'tree' or 'tree=needle' (pines and spruces)."""
+    lt = tags.get("leaf_type", "")
+    return "tree=needle" if lt == "needleleaved" or "Pinus" in tags.get("genus", "") or "Picea" in tags.get("genus", "") else "tree"
+
+
 def stop_kind(tags):
     if tags.get("railway") == "tram_stop" or tags.get("tram") == "yes":
         return "tram"
@@ -334,6 +340,8 @@ def main():
             if not q and tags.get("tourism") == "artwork" and tags.get("artwork_type") in ("statue", "sculpture", "bust"):
                 # statues stand on their own: Unity builds a bronze figure on a plinth, not a shop door
                 q = dict(kind="artwork=" + tags["artwork_type"], name=tags.get("name") or "", level=0)
+            if not q and tags.get("natural") == "tree":
+                q = dict(kind=tree_kind(tags), name="", level=0)
             if q:
                 x, z = xz(loc.lat, loc.lon)
                 t = T(tile_of(x, z))
@@ -350,6 +358,23 @@ def main():
                     t.stops.append(dict(kind=G.STOP_KINDS.index(k), name=tags.get("name"),
                                         ref=tags.get("local_ref") or tags.get("ref"), x=x, z=z, osm_id=o.id))
                     stats["stops"] += 1
+        elif o.is_way() and tags.get("natural") == "tree_row":
+            # a row of street trees: one every 9 m along it
+            try:
+                pts = [xz(nd.lat, nd.lon) for nd in o.nodes]
+            except osmium.InvalidLocationError:
+                continue
+            kind, carry = tree_kind(tags), 0.0
+            for (x0, z0), (x1, z1) in zip(pts, pts[1:]):
+                L = math.hypot(x1 - x0, z1 - z0)
+                d = carry
+                while d < L:
+                    x, z = x0 + (x1 - x0) * d / L, z0 + (z1 - z0) * d / L
+                    t = T(tile_of(x, z))
+                    if t:
+                        t.pois.append(dict(kind=kind, name="", level=0, x=x, z=z, flags=0))
+                    d += 9
+                carry = d - L
         elif o.is_way():
             road, rail = road_of(tags), rail_of(tags)
             if not road and not rail:
@@ -361,6 +386,15 @@ def main():
             if not any(near(*p) for p in ll):
                 continue
             pts = [xz(*p) for p in ll]
+            if road and road["flags"] & G.F_TUNNEL:
+                # short underpasses (a footpath or a culvert road under an embankment) are not drawn as tunnels:
+                # the game would stand full tunnel portals on the ground at both ends. Paths need 60 m, roads 25 m.
+                ln = sum(math.dist(xz(*p), xz(*q)) for p, q in zip(ll, ll[1:]))
+                small = G.ROAD_KINDS[road["kind"]] in ("footway", "path", "cycleway", "steps", "track", "pedestrian", "service")
+                if ln < (60 if small else 25):
+                    road["flags"] &= ~G.F_TUNNEL
+            if road and tags.get("oneway") == "-1":
+                pts = pts[::-1]  # one-way against the way's direction: store it in the driving direction
             for key, run in split_line(pts):
                 t = T(key)
                 if not t:

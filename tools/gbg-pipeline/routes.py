@@ -6,7 +6,9 @@ Each route (one direction of one line) becomes:
   {"mode": "tram"|"bus"|"ferry", "ref": "6", "name": ..., "colour": "#rrggbb" or "",
    "x": [...], "z": [...],          shape in world metres (way members chained in order)
    "bridge": [0/1 per point],        1 where the way is a bridge: Unity runs the deck straight over it
-   "stops": [{"name":..., "d": metres along the shape}]}
+   "off": [metres per point],        where the vehicle's centre runs, to the right of the shape (buses keep to the
+                                     right-hand lane of two-way roads; 0 on one-way roads and tracks)
+   "stops": [{"name":..., "d": metres along the shape, "bay": road half-width where the bus pulls into a bay}]}
 
 The timetable is synthetic for now (a fixed headway per mode); GTFS from Trafiklab replaces it later.
 """
@@ -20,7 +22,8 @@ import time
 import osmium
 
 from config import OUT_DIR, RAW_DIR
-from tile import xz
+from tile import xz, road_of
+import gbgtile as G
 
 MODES = {"tram": "tram", "light_rail": "tram", "bus": "bus", "trolleybus": "bus", "ferry": "ferry"}
 
@@ -93,8 +96,8 @@ def chain(ways, mode="bus"):
     """Join ordered way geometries into one polyline, flipping ways to match their neighbours. Where the
     relation is missing a way (the next way starts more than 30 m away), the gap is filled along the tiled
     road or track network when that finds a path."""
-    out, flags = [], []
-    for k, (pts, br) in enumerate(ways):
+    out, flags, offs = [], [], []
+    for k, (pts, br, off) in enumerate(ways):
         if len(pts) < 2:
             continue
         if not out:
@@ -104,10 +107,26 @@ def chain(ways, mode="bus"):
                 if min(math.dist(pts[0], nxt[0]), math.dist(pts[0], nxt[-1])) < \
                         min(math.dist(pts[-1], nxt[0]), math.dist(pts[-1], nxt[-1])):
                     pts = pts[::-1]
-            out, flags = list(pts), [br] * len(pts)
+            out, flags, offs = list(pts), [br] * len(pts), [off] * len(pts)
             continue
         last = out[-1]
-        if math.dist(last, pts[-1]) < math.dist(last, pts[0]):
+        if len(pts) > 3 and math.dist(pts[0], pts[-1]) < .5:
+            # a closed way (a roundabout): only the arc from where the route comes in to where it leaves, in the
+            # way's own direction (the direction of traffic), not the whole ring
+            ring = pts[:-1]
+            i = min(range(len(ring)), key=lambda q: math.dist(ring[q], last))
+            nxt = ways[k + 1][0] if k + 1 < len(ways) and ways[k + 1][0] else None
+            if nxt:
+                j = min(range(len(ring)), key=lambda q: min(math.dist(ring[q], nxt[0]), math.dist(ring[q], nxt[-1])))
+            else:
+                j = (i - 1) % len(ring)
+            arc = [ring[i]]
+            q = i
+            while q != j:
+                q = (q + 1) % len(ring)
+                arc.append(ring[q])
+            pts = arc if len(arc) > 1 else [ring[i], ring[(i + 1) % len(ring)]]
+        elif math.dist(last, pts[-1]) < math.dist(last, pts[0]):
             pts = pts[::-1]
         start = 1 if math.dist(last, pts[0]) < 0.5 else 0
         if math.dist(last, pts[0]) > 30 and mode in ("bus", "tram"):
@@ -121,10 +140,34 @@ def chain(ways, mode="bus"):
                 inner = [p for p in fill if math.dist(p, last) > 1 and math.dist(p, pts[0]) > 1]
                 out += inner
                 flags += [0] * len(inner)
+                offs += [off] * len(inner)
                 print(f"  gap of {math.dist(last, pts[0]):.0f} m filled along the network ({fl:.0f} m)")
         out += pts[start:]
         flags += [br] * (len(pts) - start)
-    return out, flags
+        offs += [off] * (len(pts) - start)
+    return out, flags, offs
+
+
+BAY_FROM = 3000  # metres from Brunnsparken: outside the inner city, buses on two-way main roads pull into a bay
+BAY_KINDS = {"trunk", "primary", "secondary", "tertiary", "unclassified"}
+
+
+def lane_of(tags):
+    """(offset, bay) for a way: where a bus runs, metres to the right of the way's centre line (the middle of the
+    right-hand lane on a two-way road, 0 on a one-way road), and the road's half-width where a stop on it gets a
+    bus bay (0 for none)."""
+    rd = road_of(tags)
+    if not rd:
+        return 0.0, 0.0
+    kind = G.ROAD_KINDS[rd["kind"]]
+    oneway = rd["flags"] & G.F_ONEWAY or tags.get("junction") in ("roundabout", "circular")
+    w = rd["width"]
+    if oneway:
+        lanes = rd["lanes"] or max(1, round(w / 3.4))
+        return (max(0.0, w * .5 - w / lanes * .5) if lanes > 1 else 0.0), 0.0
+    lanes = rd["lanes"] if rd["lanes"] >= 2 else 2
+    off = max(1.4, min(w * .5 - w / lanes * .5, 3.2))
+    return off, (w * .5 if kind in BAY_KINDS else 0.0)
 
 
 def project(shape, cum, p, from_d):
@@ -179,7 +222,7 @@ def main():
             nodes[o.id] = (xz(o.location.lat, o.location.lon), o.tags.get("name", ""))
         elif o.is_way() and o.id in need_w:
             try:
-                geo[o.id] = ([xz(nd.lat, nd.lon) for nd in o.nodes], 1 if o.tags.get("bridge", "no") != "no" else 0)
+                geo[o.id] = ([xz(nd.lat, nd.lon) for nd in o.nodes], 1 if o.tags.get("bridge", "no") != "no" else 0, lane_of(dict(o.tags)))
             except osmium.InvalidLocationError:
                 pass
             if o.tags.get("name"):
@@ -190,7 +233,10 @@ def main():
         ways = [geo[w] for w in r["ways"] if w in geo]
         if len(ways) < 2:
             continue
-        shape, br = chain(ways, r["mode"])
+        if r["mode"] != "bus":
+            ways = [(p, b, (0.0, 0.0)) for p, b, _ in ways]
+        shape, br, lane = chain(ways, r["mode"])
+        offs = [o for o, _ in lane]
         if len(shape) < 2:
             continue
         cum = [0.0]
@@ -208,13 +254,18 @@ def main():
             if off > 60:
                 continue  # stop not on this shape (bad relation); skip it
             d = dd
-            stops.append(dict(name=name, d=round(dd, 1)))
+            st = dict(name=name, d=round(dd, 1))
+            k = min(range(len(shape)), key=lambda q: abs(cum[q] - dd))
+            if r["mode"] == "bus" and lane[k][1] > 0 and math.hypot(*p) > BAY_FROM and 40 < dd < cum[-1] - 30:
+                st["bay"] = round(lane[k][1], 2)
+            stops.append(st)
         if len(stops) < 2:
             continue
         iv = re.match(r"\s*(\d+)", r["interval"] or "")
         out.append(dict(mode=r["mode"], ref=r["ref"], name=r["name"], colour=r["colour"], to=r["to"],
                         interval=int(iv.group(1)) if iv else 0,
                         x=[round(p[0], 1) for p in shape], z=[round(p[1], 1) for p in shape], bridge=br,
+                        off=[round(o, 2) for o in offs],
                         length=round(cum[-1], 1), stops=stops))
     out.sort(key=lambda r: (r["mode"], r["ref"].zfill(4), r["name"]))
     with open(a.out, "w", encoding="utf-8") as f:

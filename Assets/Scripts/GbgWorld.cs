@@ -45,6 +45,7 @@ public class GbgWorld : MonoBehaviour {
         player = pg.AddComponent<Walker>(); player.cam = cam; player.frozen = true;
         cam.transform.SetParent(pg.transform, false); cam.transform.localPosition = new Vector3(0, 1.64f, 0); cam.transform.localRotation = Quaternion.identity;
 
+        _ = TreeSet.Ready; CarModels.Preload(); // load the models and materials once, before the first tile
         gameObject.AddComponent<Transit>(); gameObject.AddComponent<Interiors>(); traffic = gameObject.AddComponent<Traffic>();
         bool title = !System.Environment.CommandLine.Contains("-notitle");
         if (title) gameObject.AddComponent<TitleScreen>();

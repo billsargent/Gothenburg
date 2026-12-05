@@ -144,7 +144,7 @@ public static partial class TileBuilder {
         bool InAny(Vector2 p) { foreach (var (r, box) in bs) if (box.Contains(p) && Geo.Inside(r, p)) return true; return false; }
         var doors = new List<Vector2>(); var cand = new List<(float d, Vector2 p, Vector2 n, Vector2 a, Vector2 c)>();
         foreach (var q in t.pois) {
-            if (placed.Contains(q) || q.name == null || q.kind.StartsWith("artwork=")) continue;
+            if (placed.Contains(q) || q.name == null || q.kind.StartsWith("artwork=") || q.kind.StartsWith("tree")) continue;
             cand.Clear();
             foreach (var (r, box) in bs) {
                 if (q.p.x < box.xMin - 25 || q.p.x > box.xMax + 25 || q.p.y < box.yMin - 25 || q.p.y > box.yMax + 25) continue;
