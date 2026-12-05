@@ -37,7 +37,7 @@ class Net:
         import glob
         import heapq  # noqa: F401
         import gbgtile as G
-        self.adj, self.pos, self.grid = {}, {}, {}
+        self.adj, self.pos, self.grid, self.bgrid = {}, {}, {}, {}
         key = lambda p: (round(p[0] * 2), round(p[1] * 2))
         for f in glob.glob(os.path.join(OUT_DIR, "t_*.bin")):
             t = G.read(f)
@@ -49,8 +49,32 @@ class Net:
                     self.adj.setdefault(a, []).append((b, d))
                     self.adj.setdefault(b, []).append((a, d))
                     self.pos[a], self.pos[b] = p, q
+            if not tram:
+                for b in t.buildings:
+                    if b["rings"] and len(b["rings"][0]) > 2 and b["type"] not in ("roof", "shelter", "carport"):
+                        ring = b["rings"][0]
+                        for c in {(int(x // 50), int(z // 50)) for x, z in ring}:
+                            self.bgrid.setdefault(c, []).append(ring)
         for k, p in self.pos.items():
             self.grid.setdefault((int(p[0] // 50), int(p[1] // 50)), []).append(k)
+
+    def built(self, p):
+        """Whether p is inside a building outline."""
+        for ring in self.bgrid.get((int(p[0] // 50), int(p[1] // 50)), ()):
+            inside = False
+            for (x0, z0), (x1, z1) in zip(ring, ring[1:] + ring[:1]):
+                if (z0 > p[1]) != (z1 > p[1]) and p[0] < x0 + (p[1] - z0) * (x1 - x0) / (z1 - z0):
+                    inside = not inside
+            if inside:
+                return True
+        return False
+
+    def nodes_near(self, p, reach):
+        for i in range(int(p[0] // 50) - 1, int(p[0] // 50) + 2):
+            for j in range(int(p[1] // 50) - 1, int(p[1] // 50) + 2):
+                for k in self.grid.get((i, j), ()):
+                    if math.dist(p, self.pos[k]) < reach:
+                        yield k
 
     def near(self, p, reach=25):
         best, bk = reach, None
@@ -149,7 +173,65 @@ def chain(ways, mode="bus"):
 
 
 BAY_FROM = 3000  # metres from Brunnsparken: outside the inner city, buses on two-way main roads pull into a bay
+BAY_CORE = 1200  # inside this (Inom Vallgraven, Nordstan, Centralen) no bay is guessed at all
 BAY_KINDS = {"trunk", "primary", "secondary", "tertiary", "unclassified"}
+BAY_IN, BAY_OUT, BAY_W = -36.0, 18.0, 3.2  # Transit.BayIn/BayOut: 16 m taper, the bus, 14 m taper; 3.2 m wide
+
+
+def at(shape, cum, d):
+    """Point and unit direction of the shape at distance d."""
+    import bisect
+    d = min(max(d, 0.0), cum[-1])
+    k = min(max(bisect.bisect_right(cum, d) - 1, 0), len(shape) - 2)
+    (x0, z0), (x1, z1) = shape[k], shape[k + 1]
+    l = cum[k + 1] - cum[k] or 1e-6
+    t = (d - cum[k]) / l
+    return (x0 + (x1 - x0) * t, z0 + (z1 - z0) * t), ((x1 - x0) / l, (z1 - z0) * 1 / l)
+
+
+def mapped_bay(p, dirn, tagged_nodes, tagged_ways):
+    """What OSM says about a bus bay at a stop at p for a bus heading dirn: True, False or None (not mapped).
+    bus_bay=right|left on a road is relative to the way's direction; on a stop node any value but no is a bay."""
+    for q, v in tagged_nodes.get((int(p[0] // 50), int(p[1] // 50)), ()):
+        if math.dist(p, q) < 30:
+            return v != "no"
+    for pts, v in tagged_ways.get((int(p[0] // 50), int(p[1] // 50)), ()):
+        for a, b in zip(pts, pts[1:]):
+            l = math.dist(a, b)
+            if l < .1:
+                continue
+            ux, uz = (b[0] - a[0]) / l, (b[1] - a[1]) / l
+            t = max(0.0, min(l, (p[0] - a[0]) * ux + (p[1] - a[1]) * uz))
+            if math.dist(p, (a[0] + ux * t, a[1] + uz * t)) < 8 and abs(ux * dirn[0] + uz * dirn[1]) > .8:
+                same = ux * dirn[0] + uz * dirn[1] > 0
+                return v == "both" or (v == "right" and same) or (v == "left" and not same)
+    return None
+
+
+def bay_blocked(net, shape, cum, br, dd, hw, room):
+    """Why a bus bay at dd can't be built, or None: it would cross a bridge or tunnel, a side road or driveway
+    leaving to the right would cut through it, or (room) a building stands where the bay and its pavement go."""
+    k0 = next(k for k in range(len(cum)) if cum[k] >= dd + BAY_IN - 1e-6) if dd + BAY_IN > 0 else 0
+    for k in range(max(0, k0 - 1), len(cum)):
+        if cum[k] > dd + BAY_OUT + 1:
+            break
+        if br[k]:
+            return "bridge"
+    for x in range(int(BAY_IN), int(BAY_OUT) + 1, 3):
+        c, (ux, uz) = at(shape, cum, dd + x)
+        rx, rz = uz, -ux  # right of the direction of travel
+        for key in net.nodes_near(c, hw + 2):
+            q = net.pos[key]
+            for m, _ in net.adj.get(key, ()):
+                v = (net.pos[m][0] - q[0], net.pos[m][1] - q[1])
+                l = math.hypot(*v)
+                if l > .5 and (v[0] * rx + v[1] * rz) / l > .5:
+                    return "junction"
+        if room:
+            for w in (hw + 1.5, hw + BAY_W, hw + BAY_W + 2.5):
+                if net.built((c[0] + rx * w, c[1] + rz * w)):
+                    return "no room"
+    return None
 
 
 def lane_of(tags):
@@ -158,16 +240,16 @@ def lane_of(tags):
     bus bay (0 for none)."""
     rd = road_of(tags)
     if not rd:
-        return 0.0, 0.0
+        return 0.0, 0.0, 0.0
     kind = G.ROAD_KINDS[rd["kind"]]
     oneway = rd["flags"] & G.F_ONEWAY or tags.get("junction") in ("roundabout", "circular")
     w = rd["width"]
     if oneway:
         lanes = rd["lanes"] or max(1, round(w / 3.4))
-        return (max(0.0, w * .5 - w / lanes * .5) if lanes > 1 else 0.0), 0.0
+        return (max(0.0, w * .5 - w / lanes * .5) if lanes > 1 else 0.0), 0.0, w * .5
     lanes = rd["lanes"] if rd["lanes"] >= 2 else 2
     off = max(1.4, min(w * .5 - w / lanes * .5, 3.2))
-    return off, (w * .5 if kind in BAY_KINDS else 0.0)
+    return off, (w * .5 if kind in BAY_KINDS else 0.0), w * .5
 
 
 def project(shape, cum, p, from_d):
@@ -216,8 +298,21 @@ def main():
         need_n.update(r for t, r in plats if t == "n")
 
     geo, nodes, wname = {}, {}, {}
+    tagged_nodes, tagged_ways = {}, {}  # bus_bay=* on stops and on roads, by 50 m cell
     fp = osmium.FileProcessor(a.src, osmium.osm.NODE | osmium.osm.WAY).with_locations("flex_mem")
     for o in fp:
+        bb = o.tags.get("bus_bay")
+        if bb in ("right", "left", "both", "no", "yes"):
+            try:
+                if o.is_node() and o.location.valid():
+                    q = xz(o.location.lat, o.location.lon)
+                    tagged_nodes.setdefault((int(q[0] // 50), int(q[1] // 50)), []).append((q, bb))
+                elif o.is_way() and o.tags.get("highway"):
+                    pts = [xz(nd.lat, nd.lon) for nd in o.nodes]
+                    for c in {(int(x // 50) + i, int(z // 50) + j) for x, z in pts for i in (-1, 0, 1) for j in (-1, 0, 1)}:
+                        tagged_ways.setdefault(c, []).append((pts, "both" if bb == "yes" else bb))
+            except osmium.InvalidLocationError:
+                pass
         if o.is_node() and o.id in need_n and o.location.valid():
             nodes[o.id] = (xz(o.location.lat, o.location.lon), o.tags.get("name", ""))
         elif o.is_way() and o.id in need_w:
@@ -230,15 +325,20 @@ def main():
             if o.tags.get("name"):
                 wname[o.id] = o.tags.get("name")
 
+    if "bus" not in NETS:
+        NETS["bus"] = Net(False)
+    from collections import Counter
+    tally = Counter()
+    print(f"bus_bay tags: {sum(map(len, tagged_nodes.values()))} stops")
     out = []
     for r in rels:
         ways = [geo[w] for w in r["ways"] if w in geo]
         if len(ways) < 2:
             continue
         if r["mode"] != "bus":
-            ways = [(p, b, (0.0, 0.0)) for p, b, _ in ways]
+            ways = [(p, b, (0.0, 0.0, 0.0)) for p, b, _ in ways]
         shape, br, lane = chain(ways, r["mode"])
-        offs = [o for o, _ in lane]
+        offs = [o for o, _, _ in lane]
         if len(shape) < 2:
             continue
         cum = [0.0]
@@ -258,8 +358,24 @@ def main():
             d = dd
             st = dict(name=name, d=round(dd, 1))
             k = min(range(len(shape)), key=lambda q: abs(cum[q] - dd))
-            if r["mode"] == "bus" and lane[k][1] > 0 and math.hypot(*p) > BAY_FROM and 40 < dd < cum[-1] - 30:
-                st["bay"] = round(lane[k][1], 2)
+            if r["mode"] == "bus" and 40 < dd < cum[-1] - 30 and lane[k][2] > 0:
+                c, dirn = at(shape, cum, dd)
+                said = mapped_bay(p, dirn, tagged_nodes, tagged_ways)
+                if said is None:
+                    said = mapped_bay(c, dirn, tagged_nodes, tagged_ways)
+                far = math.hypot(*c)
+                if said is False:
+                    tally["mapped no"] += 1
+                elif said:
+                    why = bay_blocked(NETS["bus"], shape, cum, br, dd, lane[k][2], False)
+                    tally["mapped, " + (why or "built")] += 1
+                    if why != "bridge":
+                        st["bay"] = round(lane[k][2], 2)
+                elif lane[k][1] > 0 and far > BAY_CORE:
+                    why = bay_blocked(NETS["bus"], shape, cum, br, dd, lane[k][1], far < BAY_FROM)
+                    tally[("inner, " if far < BAY_FROM else "outer, ") + (why or "built")] += 1
+                    if not why:
+                        st["bay"] = round(lane[k][1], 2)
             stops.append(st)
         if len(stops) < 2:
             continue
@@ -272,6 +388,7 @@ def main():
     out.sort(key=lambda r: (r["mode"], r["ref"].zfill(4), r["name"]))
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(dict(routes=out), f, ensure_ascii=False, separators=(",", ":"))
+    print("bus bays (stop calls): " + ", ".join(f"{k} {v}" for k, v in sorted(tally.items())))
     by = {}
     for r in out:
         by[r["mode"]] = by.get(r["mode"], 0) + 1
