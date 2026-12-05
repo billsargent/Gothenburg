@@ -213,7 +213,7 @@ public static partial class TileBuilder {
         if (trees != null) {
             while (!trees.IsCompleted) yield return null;
             if (trees.Exception != null) Debug.LogException(trees.Exception);
-            else { var set = go.AddComponent<TreeSet>(); foreach (var (m, p, sc, yaw) in trees.Result) set.Add(m, p, sc, yaw); }
+            else { var set = go.AddComponent<TreeSet>(); foreach (var (m, p, sc, yaw) in trees.Result) set.Add(m, p, sc, yaw); set.Cards(); }
             sw.Restart(); home = t;
         }
         res.stops.AddRange(t.stops);
