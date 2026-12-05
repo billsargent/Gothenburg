@@ -1,0 +1,42 @@
+using System.Collections;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+/// TEMPORARY bench: runs only with -bench. Measures frame times while tiles load (teleports and a fast flight).
+public class BenchTmp : MonoBehaviour {
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Boot() { if (System.Environment.CommandLine.Contains("-bench")) new GameObject("bench").AddComponent<BenchTmp>(); }
+
+    string dir; StreamWriter log;
+    IEnumerator Start() {
+        dir = Path.Combine(Application.dataPath, "..", "AgentScripts"); Directory.CreateDirectory(dir);
+        log = new StreamWriter(Path.Combine(dir, "log.txt")) { AutoFlush = true };
+        Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
+        Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
+        var w = GbgWorld.I; while (!w.Ready) yield return null;
+        TitleScreen.I.Begin(0); yield return null; while (w.player.frozen || w.Busy) yield return null; yield return new WaitForSeconds(2);
+        TileBuilder.Slowest.Clear();
+        foreach (var (name, x, z) in new[] { ("jarntorget", -985f, -760f), ("korsvagen", 950f, -1200f), ("lindholmen", -1700f, -100f), ("molnlycke", 8600f, -5800f) }) {
+            w.player.frozen = false; w.player.Teleport(new Vector3(x, Ground.Land(x, z) + 2, z), 0);
+            yield return Measure(w, "teleport " + name, 60);
+        }
+        // a fast flight east along the route 40 corridor, as when riding or flying
+        var p0 = new Vector3(1500, 80, -2000); w.player.Teleport(p0, 90); while (w.Busy) yield return null; yield return new WaitForSeconds(2);
+        w.player.frozen = true; float t0 = Time.time; int frames = 0, slow = 0; float worst = 0;
+        while (Time.time - t0 < 40) {
+            w.player.transform.position = p0 + new Vector3((Time.time - t0) * 40, 0, -(Time.time - t0) * 10);
+            float dt = Time.unscaledDeltaTime; frames++; if (dt > .05f) slow++; worst = Mathf.Max(worst, dt); yield return null;
+        }
+        log.WriteLine($"flight 40 m/s: {frames} frames, {slow} over 50 ms, worst {worst * 1000:0} ms, avg {40f / frames * 1000:0.0} ms");
+        foreach (var kv in TileBuilder.Slowest.OrderByDescending(k => k.Value)) log.WriteLine($"  stage {kv.Key}: {kv.Value:0} ms");
+        log.WriteLine("done"); log.Close();
+        Application.Quit();
+    }
+
+    IEnumerator Measure(GbgWorld w, string tag, float max) {
+        float t0 = Time.time; int frames = 0, slow = 0; float worst = 0; yield return null;
+        while ((w.Busy || Time.time - t0 < 3) && Time.time - t0 < max) { float dt = Time.unscaledDeltaTime; frames++; if (dt > .05f) slow++; worst = Mathf.Max(worst, dt); yield return null; }
+        log.WriteLine($"{tag}: {Time.time - t0:0.0} s, {frames} frames, {slow} over 50 ms, worst {worst * 1000:0} ms, tiles {w.Loaded}");
+    }
+}

@@ -7,12 +7,12 @@ using UnityEngine;
 /// only vehicles near the player get a GameObject. GTFS from Trafiklab replaces the timetable later.
 public class Transit : MonoBehaviour {
     [System.Serializable] class RouteFile { public RouteData[] routes; }
-    [System.Serializable] class StopData { public string name; public float d; }
-    [System.Serializable] class RouteData { public string mode, @ref, name, colour, to; public int interval; public float[] x, z; public int[] bridge; public float length; public StopData[] stops; }
+    [System.Serializable] class StopData { public string name; public float d, bay; }
+    [System.Serializable] class RouteData { public string mode, @ref, name, colour, to; public int interval; public float[] x, z; public int[] bridge; public float[] off; public float length; public StopData[] stops; }
 
     public class Route {
-        public string mode, line, name, dest; public Vector2[] pts; public float[] cum; public bool[] bridge;
-        public string[] stopNames; public float[] stopD, arrive, depart; public float trip, headway, phase;
+        public string mode, line, name, dest; public Vector2[] pts; public float[] cum; public bool[] bridge, tunnel;
+        public string[] stopNames; public float[] stopD, stopBay, arrive, depart, off; public float trip, headway, phase;
         public Rect bounds; public int sections; public float sectionLen;
     }
 
@@ -26,28 +26,29 @@ public class Transit : MonoBehaviour {
     readonly Dictionary<(Route, int), Vehicle> live = new();
     readonly Stack<Vehicle> spare = new();
 
-    void Awake() { I = this; }
+    void Awake() { I = this; Load(); }
 
-    void Start() {
+    void Load() {
         var path = Path.Combine(Application.streamingAssetsPath, "gbg", "routes.json");
         if (!File.Exists(path)) { Debug.LogWarning("no routes.json: run tools/gbg-pipeline/routes.py"); return; }
         var f = JsonUtility.FromJson<RouteFile>(File.ReadAllText(path));
         foreach (var d in f.routes) {
             if (d.mode == "ferry" || d.x.Length < 2) continue; // ferries need boats and water paths: later
-            var r = new Route { mode = d.mode, line = d.@ref, name = d.name, pts = new Vector2[d.x.Length], bridge = new bool[d.x.Length] };
+            var r = new Route { mode = d.mode, line = d.@ref, name = d.name, pts = new Vector2[d.x.Length], bridge = new bool[d.x.Length], tunnel = new bool[d.x.Length] };
             float x0 = float.MaxValue, z0 = float.MaxValue, x1 = float.MinValue, z1 = float.MinValue;
             for (int k = 0; k < d.x.Length; k++) {
-                r.pts[k] = new Vector2(d.x[k], d.z[k]); r.bridge[k] = d.bridge != null && k < d.bridge.Length && d.bridge[k] != 0;
+                r.pts[k] = new Vector2(d.x[k], d.z[k]); int fl = d.bridge != null && k < d.bridge.Length ? d.bridge[k] : 0; r.bridge[k] = fl == 1; r.tunnel[k] = fl == 2;
                 x0 = Mathf.Min(x0, d.x[k]); z0 = Mathf.Min(z0, d.z[k]); x1 = Mathf.Max(x1, d.x[k]); z1 = Mathf.Max(z1, d.z[k]);
             }
             r.bounds = Rect.MinMaxRect(x0, z0, x1, z1);
+            r.off = d.off != null && d.off.Length == d.x.Length ? d.off : new float[d.x.Length];
             r.cum = new float[r.pts.Length]; for (int k = 1; k < r.pts.Length; k++) r.cum[k] = r.cum[k - 1] + Vector2.Distance(r.pts[k - 1], r.pts[k]);
             bool tram = r.mode == "tram";
             float v = tram ? 11f : 12.5f, acc = tram ? 1.0f : 1.1f, dwell = tram ? 30 : 20;
-            int n = d.stops.Length; r.stopNames = new string[n]; r.stopD = new float[n]; r.arrive = new float[n]; r.depart = new float[n];
+            int n = d.stops.Length; r.stopNames = new string[n]; r.stopD = new float[n]; r.stopBay = new float[n]; r.arrive = new float[n]; r.depart = new float[n];
             float t = 0;
             for (int s = 0; s < n; s++) {
-                r.stopNames[s] = d.stops[s].name; r.stopD[s] = Mathf.Min(d.stops[s].d, r.cum[^1]);
+                r.stopNames[s] = d.stops[s].name; r.stopD[s] = Mathf.Min(d.stops[s].d, r.cum[^1]); r.stopBay[s] = d.stops[s].bay;
                 if (s > 0) t += Leg(r.stopD[s] - r.stopD[s - 1], v, acc);
                 r.arrive[s] = t; t += s == 0 || s == n - 1 ? 0 : dwell; r.depart[s] = t;
             }
@@ -63,7 +64,21 @@ public class Transit : MonoBehaviour {
             if (!calls.TryGetValue(nm, out var l)) calls[nm] = l = new();
             l.Add((r, s));
         }
-        Debug.Log($"Transit: {routes.Count} routes, {calls.Count} named stops");
+        // bus bays, one per stop and direction, for the tiles to pave
+        foreach (var r in routes) for (int s = 0; s < r.stopD.Length; s++) {
+            if (r.stopBay[s] <= 0) continue;
+            var c = Centre(r, r.stopD[s]); var dir = (Centre(r, r.stopD[s] + 4) - Centre(r, r.stopD[s] - 4)).normalized;
+            bool dup = false; foreach (var b in Bays) if ((b.p - c).sqrMagnitude < 15 * 15 && Vector2.Dot(b.dir, dir) > .5f) { dup = true; break; }
+            if (dup) continue;
+            var inner = new List<Vector2>(); var outer = new List<Vector2>(); var mid = new List<Vector2>();
+            for (float x = BayIn; x <= BayOut + .01f; x += 3) {
+                float dd = r.stopD[s] + x; var q = Centre(r, dd); var t = (Centre(r, dd + 3) - Centre(r, dd - 3)).normalized; var rt = new Vector2(t.y, -t.x);
+                float hw = r.stopBay[s], w = 3.2f * BayRamp(x);
+                inner.Add(q + rt * (hw - .3f)); outer.Add(q + rt * (hw + w)); mid.Add(q);
+            }
+            Bays.Add(new Bay { p = c, dir = dir, hw = r.stopBay[s], inner = inner.ToArray(), outer = outer.ToArray(), road = mid.ToArray() });
+        }
+        Debug.Log($"Transit: {routes.Count} routes, {calls.Count} named stops, {Bays.Count} bus bays");
     }
 
     /// Seconds between departures. OSM gives an interval for a few lines; otherwise it goes by the kind of line,
@@ -124,20 +139,63 @@ public class Transit : MonoBehaviour {
         return (r.stopD[n - 1], n - 1);
     }
 
-    /// Point and ground height at distance d along the route; bridges run straight between their ends.
-    public static Vector3 At(Route r, float d) {
+    /// A bus bay beside a stop: a paved strip along the right edge of the road, widening from 0 to 3.2 m.
+    public class Bay { public Vector2 p, dir; public float hw; public Vector2[] inner, outer, road; }
+    public static readonly List<Bay> Bays = new();
+    const float BayIn = -36, BayOut = 18; // metres before and after the stop point the bay starts and ends
+    /// How far into the bay (0 to 1) at x metres past the stop: a 16 m taper in, the bus's length at full width, a 14 m taper out.
+    public static float BayRamp(float x) => x < BayIn || x > BayOut ? 0 : x < -20 ? Mathf.SmoothStep(0, 1, (x - BayIn) / 16) : x <= 4 ? 1 : Mathf.SmoothStep(1, 0, (x - 4) / 14);
+
+    static (int lo, int hi, float t) Seg(Route r, float d) {
         d = Mathf.Clamp(d, 0, r.cum[^1]);
         int lo = 0, hi = r.cum.Length - 1;
         while (hi - lo > 1) { int m = (lo + hi) / 2; if (r.cum[m] <= d) lo = m; else hi = m; }
-        float seg = r.cum[hi] - r.cum[lo], t = seg > 0 ? (d - r.cum[lo]) / seg : 0;
+        float seg = r.cum[hi] - r.cum[lo];
+        return (lo, hi, seg > 0 ? (d - r.cum[lo]) / seg : 0);
+    }
+    /// The route's centre line at distance d (the road's middle for a bus).
+    static Vector2 Centre(Route r, float d) { var (lo, hi, t) = Seg(r, d); return Vector2.Lerp(r.pts[lo], r.pts[hi], t); }
+
+    /// Metres to the right of the centre line the vehicle runs at d: its lane, or the bus bay at a stop.
+    static float Side(Route r, float d) {
+        var (lo, hi, t) = Seg(r, d); float o = Mathf.Lerp(r.off[lo], r.off[hi], t);
+        for (int s = 0; s < r.stopD.Length; s++) {
+            if (r.stopBay[s] <= 0) continue; float x = d - r.stopD[s];
+            if (x >= BayIn && x <= BayOut) o = Mathf.Lerp(o, r.stopBay[s] + 1.6f, BayRamp(x));
+        }
+        return o;
+    }
+
+    /// Point and ground height at distance d along the route; bridges run straight between their ends.
+    public static Vector3 At(Route r, float d) {
+        d = Mathf.Clamp(d, 0, r.cum[^1]);
+        var (lo, hi, t) = Seg(r, d);
         var p = Vector2.Lerp(r.pts[lo], r.pts[hi], t);
+        float side = Side(r, d);
+        if (side > .01f) { var dir = (Centre(r, d + 4) - Centre(r, d - 4)).normalized; p += new Vector2(dir.y, -dir.x) * side; }
         float y;
-        if (r.bridge[lo] && r.bridge[hi]) {
+        float depth = TunnelDepth(r, d, out float ya0, out float yb0, out float u0);
+        if (depth > 0) y = Mathf.Lerp(ya0, yb0, u0) - depth + .12f;
+        else if (r.bridge[lo] && r.bridge[hi]) {
             int a = lo, b = hi; while (a > 0 && r.bridge[a - 1]) a--; while (b < r.bridge.Length - 1 && r.bridge[b + 1]) b++;
             float ya = Ground.Land(r.pts[a].x, r.pts[a].y), yb = Ground.Land(r.pts[b].x, r.pts[b].y), span = r.cum[b] - r.cum[a];
             y = Mathf.Max(Mathf.Lerp(ya, yb, span > 0 ? (d - r.cum[a]) / span : 0), Ground.Land(p.x, p.y)) + .12f;
         } else y = Ground.Land(p.x, p.y) + .12f;
         return new Vector3(p.x, y, p.y);
+    }
+
+    /// How far below the line between a tunnel's portals the route runs at d (0 outside tunnels): down at 8 % from
+    /// each portal to 7 m. ya, yb are the ground at the portals and u how far along between them.
+    public static float TunnelDepth(Route r, float d, out float ya, out float yb, out float u) {
+        ya = yb = u = 0;
+        var (lo, hi, _) = Seg(r, d);
+        // the piece from point k to k+1 is in the tunnel when point k+1 is (the point a way starts at carries the flag of
+        // the way before it); the tunnel runs from portal a to portal b
+        if (!r.tunnel[hi]) return 0;
+        int a = lo, b = hi; while (a > 0 && r.tunnel[a]) a--; while (b < r.tunnel.Length - 1 && r.tunnel[b + 1]) b++;
+        ya = Ground.Land(r.pts[a].x, r.pts[a].y); yb = Ground.Land(r.pts[b].x, r.pts[b].y);
+        float span = r.cum[b] - r.cum[a]; u = span > 0 ? (d - r.cum[a]) / span : 0;
+        return Mathf.Min(7, .08f * Mathf.Min(d - r.cum[a], r.cum[b] - d));
     }
 
     /// Departure time (clock seconds) of trip k of a route.
@@ -191,11 +249,15 @@ public class Transit : MonoBehaviour {
         return p;
     }
 
-    static void Place(Vehicle v, float d) {
+    void Place(Vehicle v, float d) {
         var r = v.r; float gap = .35f;
         for (int s = 0; s < v.parts.Length; s++) {
             float f = d - s * (r.sectionLen + gap), b = f - r.sectionLen;
-            var pf = Surface(At(r, f)); var pb = Surface(At(r, b)); var pm = Surface(At(r, (f + b) * .5f));
+            float df = TunnelDepth(r, f, out _, out _, out _), db = TunnelDepth(r, b, out _, out _, out _);
+            // underground: no snapping to the surface above, and hidden once wholly inside (unless you ride it)
+            var pf = df > 0 ? At(r, f) : Surface(At(r, f)); var pb = db > 0 ? At(r, b) : Surface(At(r, b)); var pm = df > 0 || db > 0 ? At(r, (f + b) * .5f) : Surface(At(r, (f + b) * .5f));
+            bool hide = df > 3.5f && db > 3.5f && v != Riding;
+            if (v.parts[s].gameObject.activeSelf == hide) v.parts[s].gameObject.SetActive(!hide);
             var dir = pf - pb; if (dir.sqrMagnitude < .01f) dir = Vector3.forward;
             var c = (pf + pb) * .5f; c.y = Mathf.Max(c.y, pm.y); // never let the middle dip into a crest
             v.parts[s].SetPositionAndRotation(c, Quaternion.LookRotation(dir.normalized, Vector3.up));
@@ -226,6 +288,11 @@ public class Transit : MonoBehaviour {
     }
 
     static Route r(Vehicle v) => v.r;
+
+    /// Every shown tram section and bus as (centre, forward, half length), for cars to keep clear of.
+    public void Obstacles(List<(Vector3 p, Vector3 f, float half)> o) {
+        foreach (var v in live.Values) foreach (var part in v.parts) if (part.gameObject.activeSelf) o.Add((part.position, part.forward, v.r.sectionLen * .5f));
+    }
 
     /// Vehicles shown now: where they are and the stop they stand at (-1 when moving). For tests and the map.
     public IEnumerable<(string mode, string line, string dest, Vector3 pos, int atStop)> Live() {

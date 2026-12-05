@@ -17,14 +17,16 @@ public class BenchTmp : MonoBehaviour {
         var w = GbgWorld.I; while (!w.Ready) yield return null;
         var tr = Transit.I;
         // the title screen over the river, then start at Brunnsparken
-        yield return new WaitForSeconds(8); yield return Shot("title");
-        yield return new WaitForSeconds(6); yield return Shot("title2");
+        yield return new WaitForSeconds(3);
         TitleScreen.I.Begin(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
         yield return Shot("start_brunnsparken");
-        yield return View(w, "gotaplatsen", 565, -1085, 146, 1.7f, -6);
-        yield return View(w, "stadsteatern", 575, -1095, 95, 1.7f, -12);
-        yield return View(w, "gotaplatsen_high", 520, -1030, 146, 28, 18);
-        TitleScreen.I.Show(); yield return new WaitForSeconds(4); yield return Shot("pause_menu"); TitleScreen.I.Begin(-1); yield return new WaitForSeconds(1);
+        yield return View(w, "chalmers_portal", 175, -1915, 75, 2.5f, 4);
+        yield return View(w, "chalmers_above", 330, -1940, 0, 25, 25);
+        yield return View(w, "hjalmar_ramp", -500, 1480, 300, 3, 0);
+        yield return View(w, "korsvagen_ground", 760, -1150, 160, 1.7f, 0);
+        yield return new WaitForSeconds(2);
+        yield return Signal(w, "signal_close");
+        log.WriteLine("perf " + string.Join(", ", TileBuilder.Slowest.Select(kv => $"{kv.Key} {kv.Value:0}")));
         log.WriteLine("done"); log.Close();
         Application.Quit();
     }
@@ -75,6 +77,53 @@ public class BenchTmp : MonoBehaviour {
         log.WriteLine($"{name}: at {x},{z} land {Ground.Land(x, z):0.0}");
         yield return Shot(name);
         w.player.frozen = false;
+    }
+
+    IEnumerator FollowBus(GbgWorld w, Vector3 near, string tag) {
+        w.player.frozen = false; w.player.Teleport(new Vector3(near.x, Ground.Land(near.x, near.z) + 2, near.z), 0);
+        float t0 = Time.time; yield return null;
+        while ((!w.IsLoaded(w.player.transform.position) || w.Busy) && Time.time - t0 < 60) yield return null;
+        Transit.I.timeScale = 1; float t1 = Time.time; bool found = false;
+        while (Time.time - t1 < 40 && !found) {
+            foreach (var v in Transit.I.Live().ToList()) if (v.mode == "bus" && (v.pos - near).magnitude < 600) { found = true; break; }
+            if (!found) { Transit.I.timeScale = 20; yield return null; }
+        }
+        Transit.I.timeScale = 1;
+        for (int k = 0; k < 4 && found; k++) {
+            var bus = Transit.I.Live().Where(v => v.mode == "bus").OrderBy(v => (v.pos - near).sqrMagnitude).FirstOrDefault();
+            var f = Quaternion.Euler(0, 0, 0) * Vector3.forward; // camera behind-left of the bus, looking along it
+            var parts = Transit.I.GetComponentsInChildren<Transform>().Where(x => x.name.StartsWith("bus")).OrderBy(x => (x.position - bus.pos).sqrMagnitude).FirstOrDefault();
+            if (parts == null) break; f = parts.forward;
+            var cp = bus.pos - f * 16 - Vector3.Cross(Vector3.up, f) * 4;
+            w.player.frozen = true; w.player.Teleport(new Vector3(cp.x, bus.pos.y + 3, cp.z), Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg);
+            w.player.cam.transform.localRotation = Quaternion.Euler(8, 0, 0);
+            log.WriteLine($"{tag}{k}: bus {bus.line} at {bus.pos} stop {bus.atStop}");
+            yield return Shot($"{tag}{k}"); w.player.frozen = false;
+            yield return new WaitForSeconds(6);
+        }
+    }
+
+    IEnumerator NearCar(GbgWorld w, string tag) {
+        var cars = GameObject.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None).Where(r => r.name.StartsWith("car ")).ToList();
+        var pl = w.player.transform.position;
+        var c = cars.OrderBy(r => (r.transform.position - pl).sqrMagnitude).FirstOrDefault();
+        if (c == null) { log.WriteLine("no car"); yield break; }
+        var f = c.transform.forward; var cp = c.transform.position + f * 7 + Vector3.Cross(Vector3.up, f) * 4;
+        w.player.frozen = true; w.player.Teleport(new Vector3(cp.x, c.transform.position.y + .2f, cp.z), Mathf.Atan2(-f.x - .5f * Vector3.Cross(Vector3.up, f).x, -f.z - .5f * Vector3.Cross(Vector3.up, f).z) * Mathf.Rad2Deg);
+        w.player.cam.transform.localRotation = Quaternion.Euler(8, 0, 0);
+        yield return Shot(tag); w.player.frozen = false;
+    }
+
+    IEnumerator Signal(GbgWorld w, string tag) {
+        var pl = w.player.transform.position;
+        var poles = GameObject.FindObjectsByType<MeshFilter>(FindObjectsSortMode.None).Where(r => r.name == "signal pole").ToList();
+        log.WriteLine($"signal poles shown: {poles.Count}");
+        var s = poles.OrderBy(r => (r.transform.position - pl).sqrMagnitude).FirstOrDefault();
+        if (s == null) yield break;
+        var f = s.transform.forward; var cp = s.transform.position + f * 14 + Vector3.Cross(Vector3.up, f) * 3;
+        w.player.frozen = true; w.player.Teleport(new Vector3(cp.x, s.transform.position.y + .2f, cp.z), Mathf.Atan2(-f.x, -f.z) * Mathf.Rad2Deg - 10);
+        w.player.cam.transform.localRotation = Quaternion.Euler(-6, 0, 0);
+        yield return Shot(tag); yield return new WaitForSeconds(20); yield return Shot(tag + "2"); w.player.frozen = false;
     }
 
     IEnumerator Shot(string name) {

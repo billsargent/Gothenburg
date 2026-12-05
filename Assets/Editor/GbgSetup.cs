@@ -54,7 +54,8 @@ public static class GbgSetup {
         L("tilesgrey", "grey_roof_tiles_02", 2.6f, new Color(1.05f, 1.05f, 1.1f), .3f, .12f);
         L("copper", "box_profile_metal_sheet", 2.4f, new Color(.55f, .9f, .74f), .35f, .2f);
         // streets
-        L("asphalt", "asphalt_02", 5f, new Color(1.25f, 1.27f, 1.32f), .2f, .08f);
+        L("asphalt", "clean_asphalt", 7f, new Color(1.02f, 1.04f, 1.08f), .25f, .1f);
+        L("asphaltold", "asphalt_02", 5f, new Color(1.25f, 1.27f, 1.32f), .2f, .08f);
         L("sidewalk", "concrete_pavement", 3f, new Color(1.25f, 1.25f, 1.28f), .2f, .1f);
         L("cobble", "pavement_02", 3f, W, .3f, .15f);
         L("ballast", "gravel_road", 3.5f, new Color(1.15f, 1.1f, 1.05f), .1f, .05f);
@@ -71,6 +72,7 @@ public static class GbgSetup {
         L("vglass", null, 1, H("20262C"), .92f, .7f, .7f, false);
         L("tyre", null, 1, H("1C1C1E"), .2f, .08f, 0, false, 4);
         L("lamp", null, 1, H("FFF4D8"), .5f, .2f, 0, false);
+        L("siglamp", null, 1, W, .6f, .3f, 0, false); // traffic light lamps, lit: the colour comes from the vertices
         // interiors
         L("floorwood", "white_planks_clean", 2.4f, new Color(.78f, .56f, .38f), .45f, .25f);
         L("floortile", "rectangular_facade_tiles", 2.4f, new Color(1.12f, 1.1f, 1.05f), .55f, .3f, .15f);
@@ -89,6 +91,7 @@ public static class GbgSetup {
         vw.SetFloat("_Smoothness", .35f); vw.SetFloat("_EnvironmentReflections", 0); vw.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
         vw.SetFloat("_SpecularHighlights", 0); vw.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); Save(vw, "vwindow");
         AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/water.mat").SetFloat("_Wind", -1);
+        AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/siglamp.mat").SetFloat("_Emission", 1.1f);
         // windows
         var ws = Shader.Find("City/Window");
         var w = new Material(ws); w.SetFloat("_RoomDepth", 1.2f); Save(w, "win");
