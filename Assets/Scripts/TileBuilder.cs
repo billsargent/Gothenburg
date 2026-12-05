@@ -812,6 +812,19 @@ public static partial class TileBuilder {
         bld.Flat("roofflat", rings, top + .08f, new Color32(80, 84, 90, 255));
         bld.Flat("roofflat", rings, top, new Color32(120, 124, 128, 255), false);
         for (int k = 0; k < roof.Length; k++) bld.Wall("pole", roof[k], roof[(k + 1) % roof.Length], top, top + .08f, 0, steel);
+        // the stop's name on a plate standing on the roof along the open side, lettered both ways, sized to fit
+        if (front >= 0) {
+            var cen = Geo.Centroid(r); string name = null; float nd = 40 * 40;
+            foreach (var s in t.stops) if (s.name != null && s.Kind is "tram" or "bus" && (s.p - cen).sqrMagnitude < nd) { nd = (s.p - cen).sqrMagnitude; name = s.name; }
+            Vector2 fa = r[front], fb = r[(front + 1) % n]; float fl = (fb - fa).magnitude;
+            if (name != null && fl > 1.2f) {
+                float letter = Mathf.Min(.2f, (fl - .3f) / Mathf.Max(.01f, TextWidth(name, 1))), pw = TextWidth(name, letter) + .24f, ph = Mathf.Max(.3f, letter * 1.8f);
+                var dir = (fb - fa) / fl; var nrm = new Vector2(dir.y, -dir.x); var m = Vector2.Lerp(fa, fb, .5f) - nrm * .1f;
+                var c = new Vector3(m.x, top + .08f + ph * .5f + .02f, m.y);
+                Box(bld, "signstop", c, new Vector3(pw, ph, .04f), nrm);
+                Text(bld, c, nrm, name, letter, new Color32(255, 255, 255, 255), true);
+            }
+        }
         // bench along the back (the edge opposite the open side)
         if (front >= 0) {
             Vector2 fa = r[front], fb = r[(front + 1) % n]; var dir = (fb - fa).normalized; var inward = new Vector2(-dir.y, dir.x);
