@@ -43,6 +43,15 @@ public class Walker : MonoBehaviour {
         if (cc.isGrounded) { vy = -1; if (Controls.Down(Act.Jump)) vy = 4.2f; } else vy -= 9.81f * Time.deltaTime;
         v.y = vy; cc.Move(v * Time.deltaTime);
         var here = transform.position; float g = Ground.Land(here.x, here.z);
-        if (!indoors && here.y < g - 6) Teleport(GbgWorld.FindGround(here), yaw); // fell through the world: put back on the ground
+        if (!indoors && here.y < g - 6) { Teleport(GbgWorld.FindGround(here), yaw); return; } // fell through the world: put back on the ground
+        // in the water: swim at the surface, head above it, rather than sink to the bed (a tunnel under the river
+        // has its road just below, so nothing happens there)
+        const float Swim = TileBuilder.WaterY - 1.3f;
+        if (!indoors && here.y < Swim + .05f && Ground.At(here.x, here.z) < .2f
+            && !(Physics.Raycast(here + Vector3.up * .5f, Vector3.down, out var hit, 2.5f) && hit.collider.name != "terrain")) {
+            // swimming into a quay or the bank: climb out onto it
+            if ((cc.collisionFlags & CollisionFlags.Sides) != 0 && mv.sqrMagnitude > .1f) { Teleport(GbgWorld.FindGround(here + transform.forward * 1.5f), yaw); return; }
+            cc.enabled = false; transform.position = new Vector3(here.x, Swim, here.z); cc.enabled = true; vy = 0;
+        }
     }
 }
