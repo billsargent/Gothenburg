@@ -13,7 +13,7 @@ from collections import defaultdict
 import osmium
 
 import gbgtile as G
-from config import CENTER_BBOX, CORRIDORS, ORIGIN_LATLON, OUT_DIR, RAW_DIR, TILE
+from config import CENTER_BBOX, CORRIDORS, KOMMUN_BBOX, KOMMUN_RELATION, ORIGIN_LATLON, OUT_DIR, RAW_DIR, TILE
 from sweref import to_sweref
 
 N0, E0 = to_sweref(*ORIGIN_LATLON)
@@ -318,19 +318,75 @@ def r2(pts):
 
 
 # ---------------------------------------------------------------- main
+def kommun_rings(src, rel_id):
+    """Outer rings (x, z) of the municipality boundary relation, chained from its member ways."""
+    ways = []
+    for o in osmium.FileProcessor(src, osmium.osm.RELATION):
+        if o.id == rel_id:
+            ways = [m.ref for m in o.members if m.type == "w" and m.role in ("outer", "")]
+            break
+    need, geo = set(ways), {}
+    for o in osmium.FileProcessor(src, osmium.osm.NODE | osmium.osm.WAY).with_locations("flex_mem"):
+        if o.is_way() and o.id in need:
+            geo[o.id] = [xz(nd.lat, nd.lon) for nd in o.nodes if nd.location.valid()]
+    parts = [geo[w] for w in ways if geo.get(w)]
+    rings = []
+    while parts:
+        ring = parts.pop(0)
+        while math.dist(ring[0], ring[-1]) > 1 and parts:
+            k = min(range(len(parts)), key=lambda q: min(math.dist(ring[-1], parts[q][0]), math.dist(ring[-1], parts[q][-1])))
+            nxt = parts.pop(k)
+            if math.dist(ring[-1], nxt[-1]) < math.dist(ring[-1], nxt[0]):
+                nxt = nxt[::-1]
+            ring += nxt[1:]
+        rings.append(ring)
+    return rings
+
+
+def inside_rings(rings, p):
+    inside = False
+    for ring in rings:
+        for (x0, z0), (x1, z1) in zip(ring, ring[1:] + ring[:1]):
+            if (z0 > p[1]) != (z1 > p[1]) and p[0] < x0 + (p[1] - z0) * (x1 - x0) / (z1 - z0):
+                inside = not inside
+    return inside
+
+
+def kommun_tiles(src, rel_id, margin=200.0):
+    """Tiles that touch the municipality (sampled on a grid reaching 'margin' metres past each tile's edge)."""
+    rings = kommun_rings(src, rel_id)
+    xs = [x for r in rings for x, _ in r]; zs = [z for r in rings for _, z in r]
+    i0, j0 = tile_of(min(xs) - margin, min(zs) - margin)
+    i1, j1 = tile_of(max(xs) + margin, max(zs) + margin)
+    steps = [-margin + (TILE + 2 * margin) * q / 6 for q in range(7)]
+    out = set()
+    for i in range(i0, i1 + 1):
+        for j in range(j0, j1 + 1):
+            if any(inside_rings(rings, (i * TILE + u, j * TILE + v)) for u in steps for v in steps):
+                out.add((i, j))
+    print(f"municipality: {len(rings)} rings, {len(out)} tiles touch it")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", default=os.path.join(RAW_DIR, "goteborg.osm.pbf"))
     ap.add_argument("--bbox", default=",".join(map(str, CENTER_BBOX)))
     ap.add_argument("--out", default=OUT_DIR)
     ap.add_argument("--no-corridors", action="store_true", help="only the bbox, not config.CORRIDORS")
+    ap.add_argument("--kommun", action="store_true", help="every tile touching Göteborg municipality (not --bbox)")
     a = ap.parse_args()
+    if a.kommun:
+        a.bbox = ",".join(map(str, KOMMUN_BBOX))
     s, w, n, e = (float(v) for v in a.bbox.split(","))
 
-    corners = [xz(la, lo) for la in (s, n) for lo in (w, e)]
-    i0, j0 = tile_of(min(c[0] for c in corners), min(c[1] for c in corners))
-    i1, j1 = tile_of(max(c[0] for c in corners), max(c[1] for c in corners))
-    wanted = {(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)}
+    if a.kommun:
+        wanted = kommun_tiles(a.src, KOMMUN_RELATION)
+    else:
+        corners = [xz(la, lo) for la in (s, n) for lo in (w, e)]
+        i0, j0 = tile_of(min(c[0] for c in corners), min(c[1] for c in corners))
+        i1, j1 = tile_of(max(c[0] for c in corners), max(c[1] for c in corners))
+        wanted = {(i, j) for i in range(i0, i1 + 1) for j in range(j0, j1 + 1)}
     for _, buf, line in ([] if a.no_corridors else CORRIDORS):
         pts = [xz(*p) for p in line]
         reach = buf + TILE * 0.71  # tile centre to corner

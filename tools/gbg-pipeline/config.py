@@ -11,6 +11,7 @@ ORIGIN_LATLON = (57.70716, 11.96868)
 
 # Goeteborg kommun incl. southern archipelago and Hisingen (generous).  S, W, N, E
 KOMMUN_BBOX = (57.5500, 11.5800, 57.8700, 12.2200)
+KOMMUN_RELATION = 935611  # OSM boundary relation "Göteborgs Stad" (admin_level 7)
 
 # Milestone 0 box: Centralen, Inom Vallgraven, Haga, Jaerntorget, Lindholmen.  S, W, N, E
 CENTER_BBOX = (57.6960, 11.9300, 57.7160, 11.9860)
