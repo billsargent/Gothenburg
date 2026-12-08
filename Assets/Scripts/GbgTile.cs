@@ -9,7 +9,7 @@ public class GbgTile {
     public const int Version = 4;
     public static readonly string[] RoadKinds = { "other", "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "pedestrian", "footway", "cycleway", "path", "steps", "track" };
     public static readonly string[] RailKinds = { "other", "tram", "rail", "light_rail", "subway", "narrow_gauge" };
-    public static readonly string[] AreaKinds = { "other", "water", "park", "grass", "wood", "residential", "commercial", "industrial", "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock" };
+    public static readonly string[] AreaKinds = { "other", "water", "park", "grass", "wood", "residential", "commercial", "industrial", "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock", "platform" };
     public static readonly string[] RoofKinds = { "flat", "gabled", "hipped", "pyramidal", "skillion", "dome", "mansard", "gambrel", "other" };
     public static readonly string[] StopKinds = { "other", "tram", "bus", "ferry", "rail" };
     public const int FBridge = 1, FTunnel = 2, FOneway = 4, FIndoor = 16, FRoundabout = 32, PIndoor = 1;

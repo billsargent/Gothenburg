@@ -81,7 +81,45 @@ def rail_of(tags):
     return dict(kind=G.RAIL_KINDS.index(rw), flags=flags, layer=layer(tags), name=tags.get("name"))
 
 
+def train_platform(tags):
+    """A railway platform for trains (not a tram or bus stop's platform, which stays at street level)."""
+    if tags.get("highway") == "platform" or tags.get("disused:railway") or tags.get("abandoned:railway"):
+        return False
+    if tags.get("train") != "yes" and ("yes" in (tags.get("tram"), tags.get("bus"), tags.get("light_rail"))):
+        return False
+    return tags.get("railway") == "platform" or (tags.get("public_transport") == "platform" and tags.get("train") == "yes")
+
+
+def buffer_line(pts, half):
+    """A polyline widened to a closed ring, half a width either side (mitred, capped square)."""
+    if len(pts) < 2:
+        return []
+    left, right = [], []
+    for k, (x, z) in enumerate(pts):
+        dirs = []
+        if k > 0:
+            dirs.append((x - pts[k - 1][0], z - pts[k - 1][1]))
+        if k + 1 < len(pts):
+            dirs.append((pts[k + 1][0] - x, pts[k + 1][1] - z))
+        nx = nz = 0.0
+        for dx, dz in dirs:
+            l = math.hypot(dx, dz) or 1
+            nx, nz = nx - dz / l, nz + dx / l
+        l = math.hypot(nx, nz) or 1
+        nx, nz = nx / l, nz / l
+        # mitre: keep the edge half a width from both segments, up to twice that at sharp bends
+        if len(dirs) == 2:
+            dx, dz = dirs[0]; l0 = math.hypot(dx, dz) or 1
+            cos = max(0.5, abs(nx * -dz / l0 + nz * dx / l0))
+            nx, nz = nx / cos, nz / cos
+        left.append((x + nx * half, z + nz * half))
+        right.append((x - nx * half, z - nz * half))
+    return left + right[::-1]
+
+
 def area_kind(tags):
+    if train_platform(tags):
+        return "platform"
     nat, lu, le = tags.get("natural"), tags.get("landuse"), tags.get("leisure")
     if nat == "water" or tags.get("waterway") in ("riverbank", "dock") or lu in ("basin", "reservoir") \
             or tags.get("water"):
@@ -422,6 +460,26 @@ def main():
     stats = defaultdict(int)
     fp = osmium.FileProcessor(a.src).with_locations("flex_mem").with_areas() \
         .with_filter(osmium.filter.EmptyTagFilter())
+    def add_area(kind, tags, rings):
+        """An area cut to the tiles it covers."""
+        xs = [p[0] for p in rings[0]]
+        zs = [p[1] for p in rings[0]]
+        for i in range(math.floor(min(xs) / TILE), math.floor(max(xs) / TILE) + 1):
+            for j in range(math.floor(min(zs) / TILE), math.floor(max(zs) / TILE) + 1):
+                t = T((i, j))
+                if not t:
+                    continue
+                box = (i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
+                clipped = [clip_ring(r, *box) for r in rings]
+                if len(clipped[0]) < 3:
+                    continue
+                t.areas.append(dict(kind=kind, name=tags.get("name"),
+                                    rings=[r2(r) for r in clipped if len(r) >= 3]))
+                if a.rail and G.AREA_KINDS[kind] == "water":  # the whole shore, for the area's one water level (strip.py)
+                    ring = rings[0]
+                    t.areas[-1]["shore"] = ring[::max(1, len(ring) // 200)]
+                stats["areas"] += 1
+
     for o in fp:
         tags = dict(o.tags)
         if o.is_node():
@@ -469,6 +527,16 @@ def main():
                         t.pois.append(dict(kind=kind, name="", level=0, x=x, z=z, flags=0))
                     d += 9
                 carry = d - L
+        elif o.is_way() and train_platform(tags) and o.nodes[0].ref != o.nodes[-1].ref:
+            # a platform mapped as a line (its edge or middle): widened to a slab. Closed ones come as areas.
+            try:
+                pts = [xz(nd.lat, nd.lon) for nd in o.nodes]
+            except osmium.InvalidLocationError:
+                continue
+            w = num(tags.get("width")) or 6.0
+            ring = buffer_line(pts, min(max(w, 2.0), 15.0) / 2)
+            if len(ring) >= 4:
+                add_area(G.AREA_KINDS.index("platform"), tags, [ring])
         elif o.is_way():
             road, rail = road_of(tags), rail_of(tags)
             if not road and not rail:
@@ -535,25 +603,8 @@ def main():
             else:
                 kind = G.AREA_KINDS.index(ak)
                 for rings in polys:
-                    if not rings:
-                        continue
-                    xs = [p[0] for p in rings[0]]
-                    zs = [p[1] for p in rings[0]]
-                    for i in range(math.floor(min(xs) / TILE), math.floor(max(xs) / TILE) + 1):
-                        for j in range(math.floor(min(zs) / TILE), math.floor(max(zs) / TILE) + 1):
-                            t = T((i, j))
-                            if not t:
-                                continue
-                            box = (i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
-                            clipped = [clip_ring(r, *box) for r in rings]
-                            if len(clipped[0]) < 3:
-                                continue
-                            t.areas.append(dict(kind=kind, name=tags.get("name"),
-                                                rings=[r2(r) for r in clipped if len(r) >= 3]))
-                            if a.rail and ak == "water":  # the whole shore, for the area's one water level (strip.py)
-                                ring = rings[0]
-                                t.areas[-1]["shore"] = ring[::max(1, len(ring) // 200)]
-                            stats["areas"] += 1
+                    if rings:
+                        add_area(kind, tags, rings)
 
     # businesses inside a mall's outline are indoor shops: Unity puts them along the mall's corridors
     for t in tiles.values():

@@ -260,6 +260,7 @@ public static partial class TileBuilder {
         Clock(sw, "e windows"); yield return null; sw.Restart(); home = t;
         if (anyWater) WaterBarrier(go.transform, t, org, bridgeLines);
         if (seaWater) { var q = new MeshBuf(); Quays(q, t, org, lakes, bridgeLines); q.Build(go.transform, "quays", true); }
+        { var pl = new MeshBuf(); Platforms(pl, t); pl.Build(go.transform, "platforms", true, true); } // walkable, not on the ground layer: trains keep to the rails
         Clock(sw, "end");
     }
 
@@ -512,6 +513,70 @@ public static partial class TileBuilder {
                 Vector3 a = new(o[k].x, y0, o[k].y), bb = new(o[k + 1].x, y1, o[k + 1].y), c = new(i[k + 1].x, y1, i[k + 1].y), d = new(i[k].x, y0, i[k].y);
                 if (side > 0) b.Quad(mat, d, c, bb, a, o[k], o[k + 1], i[k + 1], i[k], Color.white); else b.Quad(mat, a, bb, c, d, o[k], o[k + 1], i[k + 1], i[k], Color.white);
             }
+        }
+    }
+
+    // ================================================================ platforms
+    public const float PlatformH = .6f;
+    /// Railway platforms: a paved slab 0.6 m above the ground, following its slope, with a concrete face down to the
+    /// ground and a white line half a metre in from the edge.
+    static void Platforms(MeshBuf b, GbgTile t) {
+        var edge = new Color32(225, 222, 214, 255);
+        // the tracks a train passes along: the mapped rails and the train routes' own lines, which can lie a metre off them
+        var tracks = new List<(Vector2 a, Vector2 b)>();
+        foreach (var r in t.rails) if (r.Kind != "tram") for (int k = 0; k + 1 < r.pts.Length; k++) tracks.Add((r.pts[k], r.pts[k + 1]));
+        if (Transit.I != null) {
+            Vector2 lo = new(t.i * T - 20, t.j * T - 20), hi = new((t.i + 1) * T + 20, (t.j + 1) * T + 20);
+            foreach (var r in Transit.I.routes) if (r.train) for (int k = 0; k + 1 < r.pts.Length; k++) {
+                Vector2 p = r.pts[k], q = r.pts[k + 1];
+                if (Mathf.Max(p.x, q.x) < lo.x || Mathf.Min(p.x, q.x) > hi.x || Mathf.Max(p.y, q.y) < lo.y || Mathf.Min(p.y, q.y) > hi.y) continue;
+                tracks.Add((p, q));
+            }
+        }
+        const float Clear = VehicleMeshes.TrainW * .5f + .15f; // from a track's centre to the platform edge
+        foreach (var a in t.areas) {
+            if (a.Kind != "platform") continue;
+            var rings = new List<Vector2[]>();
+            for (int ri = 0; ri < a.rings.Count; ri++) { // edges cut into 5 m steps so the top follows the ground
+                var r = Geo.Oriented(a.rings[ri], ri == 0); var c = new Vector2[r.Length + 1]; r.CopyTo(c, 0); c[^1] = r[0];
+                var d = Densify(c, 5); rings.Add(d[..^1]);
+            }
+            // keep the edge clear of the trains: a point too near a track moves back to the platform's side of it
+            foreach (var r in rings) {
+                var moved = (Vector2[])r.Clone();
+                for (int k = 0; k < r.Length; k++) {
+                    float bd = Clear; int bi = -1;
+                    for (int q = 0; q < tracks.Count; q++) { float dd = Geo.SegDist(r[k], tracks[q].a, tracks[q].b); if (dd < bd) { bd = dd; bi = q; } }
+                    if (bi < 0) continue;
+                    var (ta, tb) = tracks[bi]; var dir = (tb - ta).normalized; var nrm = new Vector2(-dir.y, dir.x);
+                    var foot = ta + dir * Mathf.Clamp(Vector2.Dot(r[k] - ta, dir), 0, Vector2.Distance(ta, tb));
+                    Vector2 mid = Vector2.zero; int n = 0; // which side the platform is on, from its own points nearby
+                    foreach (var o in r) if ((o - r[k]).sqrMagnitude < 400) { mid += o; n++; }
+                    float side = Vector2.Dot(mid / Mathf.Max(1, n) - foot, nrm) >= 0 ? 1 : -1;
+                    moved[k] = foot + nrm * side * Clear;
+                }
+                moved.CopyTo(r, 0);
+            }
+            var verts = new List<Vector2>(); var tri = new List<int>(); Geo.Triangulate(rings, verts, tri);
+            for (int k = 0; k + 2 < tri.Count; k += 3) {
+                Vector2 p0 = verts[tri[k]], p1 = verts[tri[k + 1]], p2 = verts[tri[k + 2]];
+                Vector3 a0 = new(p0.x, Gl(p0) + PlatformH, p0.y), a1 = new(p1.x, Gl(p1) + PlatformH, p1.y), a2 = new(p2.x, Gl(p2) + PlatformH, p2.y);
+                if (Vector3.Cross(a1 - a0, a2 - a0).y > 0) b.Tri("sidewalk", a0, a1, a2, p0, p1, p2, Color.white);
+                else b.Tri("sidewalk", a0, a2, a1, p0, p2, p1, Color.white);
+            }
+            foreach (var r in rings) // outer ring CCW and holes CW: outward is always to the right
+                for (int k = 0; k < r.Length; k++) {
+                    Vector2 p0 = r[k], p1 = r[(k + 1) % r.Length]; float l = Vector2.Distance(p0, p1); if (l < .05f) continue;
+                    float g0 = Gl(p0), g1 = Gl(p1), u = 0;
+                    b.Quad("concrete", new(p0.x, g0 - .3f, p0.y), new(p0.x, g0 + PlatformH, p0.y), new(p1.x, g1 + PlatformH, p1.y), new(p1.x, g1 - .3f, p1.y),
+                        new(u, 0), new(u, 1), new(u + l, 1), new(u + l, 0), new Color32(190, 188, 182, 255));
+                    var inn = new Vector2(-(p1 - p0).y, (p1 - p0).x) / l; // to the left: onto the platform
+                    Vector2 s0 = p0 + inn * .5f, s1 = p1 + inn * .5f, e0 = s0 + inn * .1f, e1 = s1 + inn * .1f;
+                    var q = new[] { s0, s1, e1, e0 }; var y = new float[4]; for (int m = 0; m < 4; m++) y[m] = Gl(q[m]) + PlatformH + .006f;
+                    Vector3 v0 = new(s0.x, y[0], s0.y), v1 = new(s1.x, y[1], s1.y), v2 = new(e1.x, y[2], e1.y), v3 = new(e0.x, y[3], e0.y);
+                    if (Vector3.Cross(v1 - v0, v3 - v0).y > 0) b.Quad("paint", v0, v1, v2, v3, Vector2.zero, Vector2.right, Vector2.one, Vector2.up, edge);
+                    else b.Quad("paint", v0, v3, v2, v1, Vector2.zero, Vector2.up, Vector2.one, Vector2.right, edge);
+                }
         }
     }
 

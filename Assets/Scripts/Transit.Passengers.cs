@@ -127,12 +127,15 @@ public partial class Transit {
     /// above it. With no ground there, at the train's level (a platform).
     static Vector3 Beside(Transform part, Vector3 p) {
         float y = part.position.y;
-        int n = Physics.RaycastNonAlloc(new Vector3(p.x, y + 2, p.z), Vector3.down, besideHits, 5, 1 << TileBuilder.GroundLayer);
-        float best = y;
-        for (int i = 0; i < n; i++) if (besideHits[i].collider is TerrainCollider && (best == y || besideHits[i].point.y > best)) best = besideHits[i].point.y;
-        return new Vector3(p.x, best, p.z);
+        int n = Physics.RaycastNonAlloc(new Vector3(p.x, y + 2, p.z), Vector3.down, besideHits, 5);
+        float best = float.NegativeInfinity; // the ground or a platform, never a station roof or a bridge deck
+        for (int i = 0; i < n; i++) {
+            var h = besideHits[i]; if (!(h.collider is TerrainCollider || h.collider.name == "platforms")) continue;
+            if (h.point.y > best) best = h.point.y;
+        }
+        return new Vector3(p.x, float.IsNegativeInfinity(best) ? y : best, p.z);
     }
-    static readonly RaycastHit[] besideHits = new RaycastHit[4];
+    static readonly RaycastHit[] besideHits = new RaycastHit[12];
 
     void TrainEnds(Vehicle v, Vector3[] seats) {
         var r = v.r; int at = AtStop(v), n = r.stopD.Length;
