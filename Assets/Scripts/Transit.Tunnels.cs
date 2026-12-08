@@ -6,7 +6,8 @@ using UnityEngine;
 /// town above. So each tunnel near the player gets a tube along the route: a floor with ballast and rails, walls,
 /// a roof and a lamp every 25 m. Walls and roof stop 0.3 m under the ground, so near a portal, where the line is
 /// still shallow, the tube opens into a cutting instead of poking out of the hillside. The tiles at both portals
-/// set the depth, so they are loaded as soon as the tunnel is near, however long it is.
+/// set the depth and those in between the ground above, so all of them are loaded as soon as the tunnel is near,
+/// however long it is.
 public partial class Transit {
     const float TubeHalf = 6.2f, TubeHigh = 6.4f, TubeStep = 4f;
     readonly Dictionary<(int, int, int, int), (GameObject go, Rect area)> tubes = new();
@@ -34,9 +35,14 @@ public partial class Transit {
                 var area = Rect.MinMaxRect(float.MaxValue, float.MaxValue, float.MinValue, float.MinValue);
                 for (int q = a; q <= b; q++) area = Rect.MinMaxRect(Mathf.Min(area.xMin, r.pts[q].x), Mathf.Min(area.yMin, r.pts[q].y), Mathf.Max(area.xMax, r.pts[q].x), Mathf.Max(area.yMax, r.pts[q].y));
                 if (Dist(area, c) > near) continue;
-                // the depth comes from the ground at both portals: wait until their tiles are there
-                var pa = At(r, r.cum[a]); var pb = At(r, r.cum[b]);
-                if (!GbgWorld.I.IsLoaded(pa) || !GbgWorld.I.IsLoaded(pb)) { GbgWorld.I.Want(pa); GbgWorld.I.Want(pb); asked.Add(pa); asked.Add(pb); continue; }
+                // the depth comes from the ground at both portals, and the walls stop under the ground above: wait until
+                // every tile along the tunnel is there (asking for them first)
+                bool all = true;
+                for (float d = r.cum[a]; ; d = Mathf.Min(d + 100, r.cum[b])) {
+                    var q = At(r, d); if (!GbgWorld.I.IsLoaded(q)) { all = false; GbgWorld.I.Want(q); asked.Add(q); }
+                    if (d >= r.cum[b]) break;
+                }
+                if (!all) continue;
                 tubes[key] = (Tube(r, r.cum[a], r.cum[b]), area);
             }
         }
