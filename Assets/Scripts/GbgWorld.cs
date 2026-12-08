@@ -36,7 +36,11 @@ public class GbgWorld : MonoBehaviour {
         ("Järntorget", 57.69975, 11.95320, 250), ("Haga Nygata", 57.69845, 11.95790, 270), ("Lilla Bommen", 57.71120, 11.96590, 320),
         ("Lindholmspiren", 57.70590, 11.93820, 120), ("Götaplatsen", 57.69760, 11.97910, 340),
         ("Korsvägen", 57.69690, 11.98620, 120), ("Mölnlycke", 57.65890, 12.11650, 0),
+        ("Göteborg C", 57.70905, 11.97330, 0), ("Stockholm C", 59.33010, 18.05740, 180), // on keys - and =, by the train
     };
+    /// The key for place k: 1 to 9, 0, then - and =.
+    public static Key PlaceKey(int k) => k < 9 ? (Key)((int)Key.Digit1 + k) : k == 9 ? Key.Digit0 : k == 10 ? Key.Minus : Key.Equals;
+    public static string PlaceKeyName(int k) => k < 10 ? ((k + 1) % 10).ToString() : k == 10 ? "-" : "=";
 
     void Awake() { I = this; }
 
@@ -86,6 +90,11 @@ public class GbgWorld : MonoBehaviour {
     bool teleporting;
     IEnumerator GoToRoutine(Vector3 p, float face) {
         player.frozen = true; teleporting = true;
+        // far away (Stockholm): move the origin there first, so the tiles are built near it
+        if (Mathf.Abs(p.x) > Origin.Far || Mathf.Abs(p.z) > Origin.Far) {
+            while (building.Count > 0) yield return null;
+            p -= MoveOrigin(Mathf.FloorToInt(p.x / TileBuilder.T), Mathf.FloorToInt(p.z / TileBuilder.T));
+        }
         yield return EnsureLoaded(p, 1);
         // the terrain collider can take a frame or two to be ready after a tile is built
         for (int k = 0; k < 30 && !Physics.Raycast(p + Vector3.up * 400, Vector3.down, 800); k++) yield return null;
@@ -100,7 +109,9 @@ public class GbgWorld : MonoBehaviour {
         if (!Ready || building.Count > 0 || teleporting || player == null || player.indoors) return;
         var pp = player.transform.position;
         if (Mathf.Abs(pp.x) < Origin.Far && Mathf.Abs(pp.z) < Origin.Far) return;
-        int di = Mathf.FloorToInt(pp.x / TileBuilder.T), dj = Mathf.FloorToInt(pp.z / TileBuilder.T);
+        MoveOrigin(Mathf.FloorToInt(pp.x / TileBuilder.T), Mathf.FloorToInt(pp.z / TileBuilder.T));
+    }
+    Vector3 MoveOrigin(int di, int dj) {
         var d = Origin.Move(di, dj);
         var moved = new List<KeyValuePair<(int, int), TileBuilder.Result>>(loaded); loaded.Clear();
         foreach (var kv in moved) { kv.Value.Shift(d); loaded[(kv.Key.Item1 - di, kv.Key.Item2 - dj)] = kv.Value; }
@@ -112,6 +123,7 @@ public class GbgWorld : MonoBehaviour {
         if (traffic) traffic.Shift();
         Physics.SyncTransforms();
         Debug.Log($"origin moved by {di},{dj} tiles to {Origin.Offset.x:0},{Origin.Offset.y:0}");
+        return d;
     }
 
     /// Ground under p, nudged out of buildings so the walker never spawns inside one.
@@ -194,7 +206,7 @@ public class GbgWorld : MonoBehaviour {
         frames++; fpsT += Time.unscaledDeltaTime; if (fpsT > .5f) { fps = frames / fpsT; frames = 0; fpsT = 0; }
         var kb = Keyboard.current;
         if (Ready && !TitleScreen.Open && Controls.Down(Act.SkipTime) && Transit.I != null && !Transit.I.IsRiding) Transit.I.clock += 3600;
-        if (Ready && kb != null && !TitleScreen.Open) for (int k = 0; k < Places.Length && k < 10; k++) if (kb[k == 9 ? Key.Digit0 : (Key)((int)Key.Digit1 + k)].wasPressedThisFrame) GoTo(k);
+        if (Ready && kb != null && !TitleScreen.Open) for (int k = 0; k < Places.Length && k < 12; k++) if (kb[PlaceKey(k)].wasPressedThisFrame) GoTo(k);
         if (Time.time > streetAt && player) {
             streetAt = Time.time + .3f; var pp = player.transform.position; var c = new Vector2(pp.x, pp.z); float best = 30; string s = "";
             foreach (var r in loaded.Values) foreach (var (a, b, n) in r.named) { float d = Geo.SegDist(c, a, b); if (d < best) { best = d; s = n; } }
@@ -252,7 +264,7 @@ public class GbgWorld : MonoBehaviour {
             }
         }
         var help = "WASD move · Shift run · Space jump · V fly · E board/leave tram or bus, enter shops · click to look · T +1 hour · Y weather · Esc menu · ";
-        for (int k = 0; k < Places.Length; k++) help += $"{(k + 1) % 10} {Places[k].name}  ";
+        for (int k = 0; k < Places.Length; k++) help += $"{PlaceKeyName(k)} {Places[k].name}  ";
         Shadowed(new Rect(26, Screen.height - 30, Screen.width - 420, 24), help, small);
         Shadowed(new Rect(Screen.width - 390, Screen.height - 30, 380, 24), "Kartdata © OpenStreetMap-bidragsgivare, ODbL", small);
     }
