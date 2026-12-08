@@ -211,6 +211,24 @@ public partial class Transit : MonoBehaviour {
         return new Vector3(p.x, y, p.y);
     }
 
+    /// Track height at a tunnel portal: the surface the vehicles ride on just outside it (the terrain pressed to the
+    /// track), so the line into the tunnel starts where the open track ends instead of at the coarse ground grid,
+    /// which left a bump at every portal. Kept per place (30 m), so both directions' tracks, whose portals lie a few
+    /// metres apart on the hillside, run through the tunnel at the same height. Until the track there has been
+    /// built it falls back to the ground grid and is not kept.
+    static readonly Dictionary<(int, int), float> portalY = new();
+    static float PortalY(Vector2 p, Vector2 outward) {
+        var key = (Mathf.RoundToInt(p.x / 30), Mathf.RoundToInt(p.y / 30));
+        if (portalY.TryGetValue(key, out float y)) return y;
+        var q = outward.sqrMagnitude > 1e-4f ? p + outward.normalized * 4 : p;
+        float g = Ground.Land(q.x, q.y);
+        if (GbgWorld.I != null && GbgWorld.I.IsLoaded(new Vector3(q.x, 0, q.y))
+            && Physics.Raycast(new Vector3(q.x, g + 2.5f, q.y), Vector3.down, out var hit, 8, 1 << TileBuilder.GroundLayer)) {
+            portalY[key] = hit.point.y; return hit.point.y;
+        }
+        return Ground.Land(p.x, p.y);
+    }
+
     /// How far below the line between a tunnel's portals the route runs at d (0 outside tunnels): down at 8 % from
     /// each portal to 7 m. ya, yb are the ground at the portals and u how far along between them.
     public static float TunnelDepth(Route r, float d, out float ya, out float yb, out float u) {
@@ -220,7 +238,8 @@ public partial class Transit : MonoBehaviour {
         // the way before it); the tunnel runs from portal a to portal b
         if (!r.tunnel[hi]) return 0;
         int a = lo, b = hi; while (a > 0 && r.tunnel[a]) a--; while (b < r.tunnel.Length - 1 && r.tunnel[b + 1]) b++;
-        ya = Ground.Land(r.pts[a].x, r.pts[a].y); yb = Ground.Land(r.pts[b].x, r.pts[b].y);
+        ya = PortalY(r.pts[a], a + 1 < r.pts.Length ? r.pts[a] - r.pts[a + 1] : Vector2.zero);
+        yb = PortalY(r.pts[b], b > 0 ? r.pts[b] - r.pts[b - 1] : Vector2.zero);
         float span = r.cum[b] - r.cum[a]; u = span > 0 ? (d - r.cum[a]) / span : 0;
         return Mathf.Min(7, .08f * Mathf.Min(d - r.cum[a], r.cum[b] - d));
     }
