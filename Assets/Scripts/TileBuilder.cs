@@ -86,6 +86,8 @@ public static partial class TileBuilder {
         // ---------------------------------------------------------------- roads and rails
         var roads = new MeshBuf(); var bridges = new MeshBuf();
         var bridgeLines = new List<(Vector2[] pts, float w)>();
+        var decks = new List<(Vector2[] pts, float[] hs, float w, bool sides, bool sea)>(); // every deck, so parapets stop where decks meet
+        var joins = new List<System.Func<Vector2, float, bool>>(); // per road deck: where another road joins it
         var stamps = new List<(Vector2[] pts, float[] hs, float half)>(); // ground pressed flat under roads and tracks
         bool OverSea(Vector2[] ps) { // any point of the line over sea-level water (canals, river, harbour)
             foreach (var p in ps) { int x = (int)(p.x - org.x), z = (int)(p.y - org.y); if (x >= 0 && z >= 0 && x < 512 && z < 512 && water[z * 512 + x] == 1) return true; }
@@ -128,10 +130,11 @@ public static partial class TileBuilder {
                 res.lanes.Add(new Lane { pts = p3, kind = k, width = r.width, oneway = (r.flags & GbgTile.FOneway) != 0, ring = (r.flags & GbgTile.FRoundabout) != 0 });
             }
             if (bridge) {
-                bridgeLines.Add((r.pts, r.width));
+                bridgeLines.Add((r.pts, r.width)); decks.Add((pts, hs, r.width, true, OverSea(pts)));
                 // no parapet where another road joins the deck at about its height (ramps, merging carriageways)
                 var me = r; allRoads ??= new RoadGrid(t, true);
-                BridgeSides(bridges, pts, r.width, hs, OverSea(pts), (q, y) => { var o = allRoads.Under(q, me); return o != null && ((o.flags & GbgTile.FBridge) != 0 || y - Gl(q) < 3.5f); });
+                while (joins.Count < decks.Count - 1) joins.Add(null);
+                joins.Add((q, y) => { var o = allRoads.Under(q, me); return o != null && ((o.flags & GbgTile.FBridge) != 0 || y - Gl(q) < 3.5f); });
             }
             if (r.name != null && k is not ("footway" or "path" or "steps" or "cycleway" or "service" or "track")) for (int q = 0; q + 1 < r.pts.Length; q++) res.named.Add((r.pts[q], r.pts[q + 1], r.name));
             if (k is "primary" or "secondary" or "tertiary" or "unclassified" or "residential" && r.width >= 5.5f && (r.flags & GbgTile.FOneway) == 0) Dashes(buf, pts, hs, .006f);
@@ -150,10 +153,12 @@ public static partial class TileBuilder {
             var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, .075f, tram ? .07f : .04f, pa, pb, r.h0, r.h1);
             Ribbon(buf, "ballast", pts, tram ? 2.6f : 3.4f, Add(hs, -.04f), Color.white, true);
             if (!bridge) stamps.Add((pts, Add(hs, -.1f), tram ? 1.6f : 2.0f));
+            else decks.Add((pts, hs, tram ? 3.0f : 3.8f, false, false));
             if (pa) Portal(roads, pts[0], pts[0] - pts[1], hs[0], tram ? 3.4f : 4.4f);
             if (pb) Portal(roads, pts[^1], pts[^1] - pts[^2], hs[^1], tram ? 3.4f : 4.4f);
             foreach (float off in new[] { -.7175f, .7175f }) Ribbon(buf, "rail", Offset(pts, off), .075f, Add(hs, .04f), Color.white, false);
         }
+        for (int q = 0; q < decks.Count; q++) if (decks[q].sides) BridgeSides(bridges, decks[q].pts, decks[q].w, decks[q].hs, decks[q].sea, joins[q], decks, q);
         // bus bays: a paved strip widening out from the right edge of the road at stops outside the inner city
         foreach (var bay in Transit.Bays) {
             var lp = bay.p - org; if (lp.x < 0 || lp.y < 0 || lp.x >= T || lp.y >= T) continue;
@@ -481,7 +486,18 @@ public static partial class TileBuilder {
             s += l;
         }
     }
-    static void BridgeSides(MeshBuf b, Vector2[] pts, float w, float[] ys, bool overSea, System.Func<Vector2, float, bool> joined) {
+    /// Whether p, at height y, lies on one of the other decks: there two decks of one bridge meet (the carriageway,
+    /// the pavement, the tram tracks) and no parapet stands between them.
+    static bool OnOtherDeck(List<(Vector2[] pts, float[] hs, float w, bool sides, bool sea)> decks, int self, Vector2 p, float y) {
+        for (int q = 0; q < decks.Count; q++) {
+            if (q == self) continue; var (dp, dh, dw, _, _) = decks[q];
+            for (int k = 0; k + 1 < dp.Length; k++)
+                if (Geo.SegDist(p, dp[k], dp[k + 1]) < dw * .5f + .6f && Mathf.Abs((dh[k] + dh[k + 1]) * .5f - y) < 1.5f) return true;
+        }
+        return false;
+    }
+    static void BridgeSides(MeshBuf b, Vector2[] pts, float w, float[] ys, bool overSea, System.Func<Vector2, float, bool> joined,
+                            List<(Vector2[] pts, float[] hs, float w, bool sides, bool sea)> decks, int self) {
         // short bridges over the canals and the river are the old stone arches: granite sides that come down to the
         // water at the ends and arch up in the middle. Longer ones, and overpasses, are concrete with a flat underside.
         float total = 0; var arc = new float[pts.Length];
@@ -507,7 +523,7 @@ public static partial class TileBuilder {
         foreach (float side in new[] { 1f, -1f }) {
             var e = Offset(pts, side * w * .5f);
             for (int k = 0; k + 1 < e.Length; k++) {
-                if (open[side][k]) continue;
+                if (open[side][k] || OnOtherDeck(decks, self, (e[k] + e[k + 1]) * .5f, (ys[k] + ys[k + 1]) * .5f)) continue;
                 int i0 = side > 0 ? k + 1 : k, i1 = side > 0 ? k : k + 1; // outward-facing
                 Side(e[i0], e[i1], Under(i0), ys[i0] + .9f, Under(i1), ys[i1] + .9f);
                 Side(e[i1], e[i0], ys[i1], ys[i1] + .9f, ys[i0], ys[i0] + .9f); // inner face of the parapet
@@ -523,7 +539,7 @@ public static partial class TileBuilder {
         foreach (float side in new[] { 1f, -1f }) {
             var o = Offset(pts, side * (w * .5f + .12f)); var i = Offset(pts, side * (w * .5f - .12f));
             for (int k = 0; k + 1 < pts.Length; k++) {
-                if (open[side][k]) continue;
+                if (open[side][k] || OnOtherDeck(decks, self, (o[k] + o[k + 1] + i[k] + i[k + 1]) * .25f, (ys[k] + ys[k + 1]) * .5f)) continue;
                 float y0 = ys[k] + .92f, y1 = ys[k + 1] + .92f;
                 Vector3 a = new(o[k].x, y0, o[k].y), bb = new(o[k + 1].x, y1, o[k + 1].y), c = new(i[k + 1].x, y1, i[k + 1].y), d = new(i[k].x, y0, i[k].y);
                 if (side > 0) b.Quad(mat, d, c, bb, a, o[k], o[k + 1], i[k + 1], i[k], Color.white); else b.Quad(mat, a, bb, c, d, o[k], o[k + 1], i[k + 1], i[k], Color.white);
@@ -613,6 +629,14 @@ public static partial class TileBuilder {
                         Vector2 a0 = Vector2.Lerp(p0, p1, s / (float)steps), a1 = Vector2.Lerp(p0, p1, (s + 1) / (float)steps);
                         Vector2 w0 = a0 + water * 1.5f, w1 = a1 + water * 1.5f;
                         float g0 = Mathf.Max(Gl(a0 - water * .5f), .3f) + .2f, g1 = Mathf.Max(Gl(a1 - water * .5f), .3f) + .2f;
+                        // under a bridge deck only the wall, stopping below the deck: no coping, kerb or railing through the street
+                        var am = (a0 + a1) * .5f; bool under = false;
+                        foreach (var (bp, bw) in bridges) { for (int q = 0; q + 1 < bp.Length && !under; q++) if (Geo.SegDist(am, bp[q], bp[q + 1]) < bw * .5f + .3f) under = true; if (under) break; }
+                        if (under) {
+                            g0 -= 1.2f; g1 -= 1.2f;
+                            b.Quad("stone", new(w1.x, BedY, w1.y), new(w1.x, g1, w1.y), new(w0.x, g0, w0.y), new(w0.x, BedY, w0.y), new(0, BedY), new(0, g1), new(Vector2.Distance(w0, w1), g0), new(Vector2.Distance(w0, w1), BedY), new Color32(172, 170, 166, 255));
+                            continue;
+                        }
                         // coping from just inland of the edge out to the wall (covering the terrain's step at the shore),
                         // then the wall face down to the bed
                         a0 -= water * .6f; a1 -= water * .6f;
