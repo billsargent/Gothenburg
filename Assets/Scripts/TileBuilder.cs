@@ -406,7 +406,6 @@ public static partial class TileBuilder {
         Box(b, "concrete", At(-(w * .5f + pw * .5f), (y - .5f + top) * .5f, t * .5f), new Vector3(pw, top - y + .5f, t), face);
         Box(b, "concrete", At(w * .5f + pw * .5f, (y - .5f + top) * .5f, t * .5f), new Vector3(pw, top - y + .5f, t), face);
         Box(b, "concrete", At(0, (y + clear + top) * .5f, t * .5f), new Vector3(w, top - y - clear, t), face);
-        Box(b, "paint", At(0, y + clear * .5f, t + 1.5f), new Vector3(w + .2f, clear + .2f, .1f), face, new Color32(8, 9, 11, 255));
     }
 
     /// A pedestrian crossing across the road at x: white bars 0.5 m wide and 3 m long along the road, 1 m apart.
