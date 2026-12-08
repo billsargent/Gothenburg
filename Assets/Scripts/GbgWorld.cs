@@ -14,6 +14,7 @@ public class GbgWorld : MonoBehaviour {
     public IEnumerable<TileBuilder.Lane> Lanes() { foreach (var r in loaded.Values) foreach (var l in r.lanes) yield return l; }
     public IEnumerable<TileBuilder.Door> Doors() { foreach (var r in loaded.Values) foreach (var d in r.doors) yield return d; }
     public IEnumerable<GbgTile.Stop> Stops() { foreach (var r in loaded.Values) foreach (var s in r.stops) yield return s; }
+    public IEnumerable<Vector3> Lamps() { foreach (var r in loaded.Values) foreach (var l in r.lamps) yield return l; }
     public bool IsLoaded(Vector3 p) => loaded.ContainsKey(TileAt(p));
     public Walker player;
     GbgIndex index; readonly Dictionary<(int, int), GbgIndex.Entry> entries = new();
@@ -35,6 +36,7 @@ public class GbgWorld : MonoBehaviour {
     IEnumerator Start() {
         Application.targetFrameRate = -1;
         Lighting();
+        gameObject.AddComponent<Sky>().Init(sun); gameObject.AddComponent<Weather>().Init(); gameObject.AddComponent<Ambience>().Init();
         var path = Path.Combine(Application.streamingAssetsPath, "gbg", "index.json");
         index = JsonUtility.FromJson<GbgIndex>(File.ReadAllText(path));
         Geo.SetOrigin(index.origin_latlon[0], index.origin_latlon[1]);
@@ -158,6 +160,7 @@ public class GbgWorld : MonoBehaviour {
     void Update() {
         frames++; fpsT += Time.unscaledDeltaTime; if (fpsT > .5f) { fps = frames / fpsT; frames = 0; fpsT = 0; }
         var kb = Keyboard.current;
+        if (Ready && !TitleScreen.Open && Controls.Down(Act.SkipTime) && Transit.I != null && !Transit.I.IsRiding) Transit.I.clock += 3600;
         if (Ready && kb != null && !TitleScreen.Open) for (int k = 0; k < Places.Length && k < 10; k++) if (kb[k == 9 ? Key.Digit0 : (Key)((int)Key.Digit1 + k)].wasPressedThisFrame) GoTo(k);
         if (Time.time > streetAt && player) {
             streetAt = Time.time + .3f; var pp = player.transform.position; var c = new Vector2(pp.x, pp.z); float best = 30; string s = "";
@@ -174,7 +177,7 @@ public class GbgWorld : MonoBehaviour {
         }
     }
 
-    static string ClockText() { int t = Transit.I != null ? (int)(Transit.I.clock % 86400) : 0; return $"{t / 3600:00}:{t / 60 % 60:00}"; }
+    static string ClockText() { int t = Transit.I != null ? (int)(Transit.I.clock % 86400) : 0; return $"{t / 3600:00}:{t / 60 % 60:00}  {Weather.Name}"; }
     GUIStyle big, small;
     void OnGUI() {
         if (big == null) {
@@ -205,7 +208,7 @@ public class GbgWorld : MonoBehaviour {
                 GUI.Label(new Rect(bx + bw - 72, y, 64, 22), min <= 0 ? "Nu" : $"{min} min", small);
             }
         }
-        var help = "WASD move · Shift run · Space jump · V fly · E board/leave tram or bus, enter shops · click to look · Esc menu · ";
+        var help = "WASD move · Shift run · Space jump · V fly · E board/leave tram or bus, enter shops · click to look · T +1 hour · Y weather · Esc menu · ";
         for (int k = 0; k < Places.Length; k++) help += $"{(k + 1) % 10} {Places[k].name}  ";
         Shadowed(new Rect(26, Screen.height - 30, Screen.width - 420, 24), help, small);
         Shadowed(new Rect(Screen.width - 390, Screen.height - 30, 380, 24), "Kartdata © OpenStreetMap-bidragsgivare, ODbL", small);

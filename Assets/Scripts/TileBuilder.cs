@@ -23,6 +23,7 @@ public static partial class TileBuilder {
         public readonly List<Lane> lanes = new(); // drivable road centre lines with their surface heights, for traffic
         public readonly List<Door> doors = new(); // businesses you can go into
         public readonly List<GbgTile.Stop> stops = new();
+        public readonly List<Vector3> lamps = new(); // street lamp heads, for the lights that come on at night
     }
 
     public static IEnumerator Build(GbgTile t, Transform root, Result res) {
@@ -73,6 +74,7 @@ public static partial class TileBuilder {
         static (int, int) Key(Vector2 p) => (Mathf.RoundToInt(p.x * 2), Mathf.RoundToInt(p.y * 2));
         foreach (var r in t.roads) if ((r.flags & GbgTile.FTunnel) != 0 && r.pts.Length > 1) { portals.Add(Key(r.pts[0])); portals.Add(Key(r.pts[^1])); }
         foreach (var r in t.rails) if ((r.flags & GbgTile.FTunnel) != 0 && r.pts.Length > 1) { portals.Add(Key(r.pts[0])); portals.Add(Key(r.pts[^1])); }
+        var lampLines = new List<(Vector2[] pts, float[] hs, float w, string kind, bool oneway)>();
         foreach (var r in t.roads) {
             if ((r.flags & GbgTile.FTunnel) != 0 || r.pts.Length < 2) continue;
             string k = r.Kind; string mat; float y; Color32 col = Color.white;
@@ -88,6 +90,8 @@ public static partial class TileBuilder {
             var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, y + .04f, 0, portals.Contains(Key(r.pts[0])), portals.Contains(Key(r.pts[^1])), r.h0, r.h1);
             Ribbon(buf, mat, pts, r.width, hs, col, true);
             if (!bridge) stamps.Add((pts, Add(hs, -y - .07f), r.width * .5f));
+            if (!bridge && k is "motorway" or "trunk" or "primary" or "secondary" or "tertiary" or "unclassified" or "residential" or "living_street" or "pedestrian")
+                lampLines.Add((pts, hs, r.width, k, (r.flags & GbgTile.FOneway) != 0));
             if (portals.Contains(Key(r.pts[0]))) Portal(roads, pts[0], pts[0] - pts[1], hs[0] - y, r.width + .6f);
             if (portals.Contains(Key(r.pts[^1]))) Portal(roads, pts[^1], pts[^1] - pts[^2], hs[^1] - y, r.width + .6f);
             if (k is not ("footway" or "path" or "steps" or "cycleway" or "track" or "pedestrian")) {
@@ -140,6 +144,7 @@ public static partial class TileBuilder {
         float[,] hgrid = null; float[,,] alpha = null;
         var job = System.Threading.Tasks.Task.Run(() => TerrainArrays(t, org, water, paint, levels, stamps, out hgrid, out alpha));
         var trees = TreeSet.Ready ? System.Threading.Tasks.Task.Run(() => TreeSpots(t, org, water)) : null;
+        var lampJob = System.Threading.Tasks.Task.Run(() => LampSpots(t, org, lampLines));
 
         // ---------------------------------------------------------------- buildings
         var bld = new MeshBuf(); var win = new MeshBuf();
@@ -201,6 +206,10 @@ public static partial class TileBuilder {
         foreach (var s in t.stops) StopPole(signs, s, t);
         foreach (var q in t.pois) if (q.kind.StartsWith("artwork=")) Statue(signs, q, t);
         Clock(sw, "e statues"); yield return null; sw.Restart(); home = t;
+        while (!lampJob.IsCompleted) yield return null;
+        sw.Restart(); home = t; signs.yOff = 0;
+        if (lampJob.Exception != null) Debug.LogException(lampJob.Exception); else foreach (var l in lampJob.Result) res.lamps.Add(StreetLamp(signs, l.foot, l.toRoad, l.height));
+        Clock(sw, "e lamps"); yield return null; sw.Restart(); home = t;
         if (trees != null) {
             while (!trees.IsCompleted) yield return null;
             if (trees.Exception != null) Debug.LogException(trees.Exception);
@@ -1018,6 +1027,70 @@ public static partial class TileBuilder {
     }
 
     // ================================================================ signs
+    /// Street lamps along the drivable streets (worker thread): staggered on wide two-way streets, on the right of
+    /// one-way and narrow ones, never on a building, another road or the water, and not in the junctions.
+    static List<(Vector3 foot, Vector2 toRoad, float height)> LampSpots(GbgTile t, Vector2 org, List<(Vector2[] pts, float[] hs, float w, string kind, bool oneway)> lines) {
+        var occ = new byte[512 * 512]; var xs = new List<float>();
+        void Ring(Vector2[] r) { // scanline fill of one footprint, rows of 1 m cells
+            float z0 = float.MaxValue, z1 = float.MinValue; foreach (var p in r) { z0 = Mathf.Min(z0, p.y); z1 = Mathf.Max(z1, p.y); }
+            for (int row = Mathf.Max(0, Mathf.FloorToInt(z0 - org.y)); row <= Mathf.Min(511, Mathf.CeilToInt(z1 - org.y)); row++) {
+                float y = org.y + row + .5f; xs.Clear();
+                for (int k = 0, m = r.Length - 1; k < r.Length; m = k++) { Vector2 a = r[m], c = r[k]; if ((a.y > y) != (c.y > y)) xs.Add(a.x + (y - a.y) * (c.x - a.x) / (c.y - a.y)); }
+                xs.Sort();
+                for (int k = 0; k + 1 < xs.Count; k += 2) for (int c = Mathf.Max(0, Mathf.CeilToInt(xs[k] - org.x - .5f)); c <= Mathf.Min(511, Mathf.FloorToInt(xs[k + 1] - org.x - .5f)); c++) occ[row * 512 + c] = 1;
+            }
+        }
+        foreach (var b in t.buildings) if (b.rings.Count > 0 && b.rings[0].Length >= 3 && b.type is not ("part" or "roof" or "carport")) Ring(b.rings[0]);
+        // the carriageways and tracks themselves, as discs every metre and a half
+        void Line(Vector2[] pts, float half) {
+            for (int k = 0; k + 1 < pts.Length; k++) {
+                float l = Vector2.Distance(pts[k], pts[k + 1]); int n = Mathf.Max(1, Mathf.CeilToInt(l / 1.5f));
+                for (int q = 0; q <= n; q++) {
+                    var p = Vector2.Lerp(pts[k], pts[k + 1], q / (float)n) - org; int r = Mathf.CeilToInt(half);
+                    for (int dz = -r; dz <= r; dz++) for (int dx = -r; dx <= r; dx++) {
+                        int cx = Mathf.FloorToInt(p.x) + dx, cz = Mathf.FloorToInt(p.y) + dz;
+                        if (cx < 0 || cz < 0 || cx > 511 || cz > 511 || (cx + .5f - p.x) * (cx + .5f - p.x) + (cz + .5f - p.y) * (cz + .5f - p.y) > half * half) continue;
+                        occ[cz * 512 + cx] = 1;
+                    }
+                }
+            }
+        }
+        foreach (var r in t.roads) if (r.Kind is not ("footway" or "path" or "steps" or "cycleway" or "track" or "pedestrian") && (r.flags & GbgTile.FTunnel) == 0) Line(r.pts, r.width * .5f + .2f);
+        foreach (var r in t.rails) if ((r.flags & GbgTile.FTunnel) == 0) Line(r.pts, 1.6f);
+        bool Free(Vector2 p) { int x = Mathf.FloorToInt(p.x - org.x), z = Mathf.FloorToInt(p.y - org.y); return x >= 0 && z >= 0 && x < 512 && z < 512 && occ[z * 512 + x] == 0; }
+        var res = new List<(Vector3, Vector2, float)>(); var taken = new HashSet<(int, int)>();
+        foreach (var (pts, hs, w, kind, oneway) in lines) {
+            bool main = kind is "motorway" or "trunk" or "primary", ped = kind == "pedestrian";
+            float gap = main ? 38 : ped ? 22 : 32, height = main ? 9 : ped ? 4.5f : 7;
+            float total = 0; var arc = new float[pts.Length]; for (int k = 1; k < pts.Length; k++) arc[k] = total += Vector2.Distance(pts[k - 1], pts[k]);
+            if (total < 24) continue;
+            int n = 0;
+            for (float s = 12 + Geo.Rand(Geo.Hash(pts[0].x, pts[0].y), 3) * gap * .5f; s < total - 10; s += gap, n++) {
+                int k = 1; while (k < pts.Length - 1 && arc[k] < s) k++;
+                float f = Mathf.InverseLerp(arc[k - 1], arc[k], s); var p = Vector2.Lerp(pts[k - 1], pts[k], f); var d = (pts[k] - pts[k - 1]).normalized;
+                var right = new Vector2(d.y, -d.x); float side = oneway || w < 7.5f || ped ? 1 : (n % 2 == 0 ? 1 : -1);
+                var foot = p + right * side * (ped ? Mathf.Max(w * .5f - 1.2f, 1) : w * .5f + .9f);
+                if (!Free(foot) || !Free(foot + right * side * .5f) || !Free(foot - d * .4f) || !Free(foot + d * .4f)) continue;
+                if (t.Height(foot.x, foot.y) < .15f) continue; // over the water
+                var key = (Mathf.FloorToInt(foot.x / 10), Mathf.FloorToInt(foot.y / 10)); if (!taken.Add(key)) continue;
+                float y = Mathf.Max(t.LandHeight(foot.x, foot.y), Mathf.Lerp(hs[k - 1], hs[k], f) - .2f);
+                res.Add((new Vector3(foot.x, y, foot.y), -right * side, height));
+            }
+        }
+        return res;
+    }
+
+    /// A grey pole with an arm out over the street and a lamp head; returns where the light hangs.
+    static Vector3 StreetLamp(MeshBuf b, Vector3 foot, Vector2 toRoad, float h) {
+        float arm = h > 5 ? 1.6f : .35f; var to = new Vector3(toRoad.x, 0, toRoad.y);
+        Box(b, "pole", foot + Vector3.up * (h * .5f), new Vector3(.16f, h, .16f), toRoad);
+        Box(b, "pole", foot + Vector3.up * (h - .1f) + to * (arm * .5f), new Vector3(.09f, .09f, arm), toRoad);
+        var head = foot + Vector3.up * (h - .2f) + to * arm;
+        Box(b, "pole", head + Vector3.up * .06f, new Vector3(.34f, .1f, .62f), toRoad);
+        Box(b, "streetlamp", head - Vector3.up * .02f, new Vector3(.28f, .05f, .52f), toRoad);
+        return head - Vector3.up * .3f;
+    }
+
     static void StreetSigns(MeshBuf b, GbgTile t) {
         // vertices shared by roads with different names are junctions
         var at = new Dictionary<(int, int), HashSet<string>>();
