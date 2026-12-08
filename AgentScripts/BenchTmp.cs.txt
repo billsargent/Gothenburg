@@ -22,31 +22,8 @@ public class BenchTmp : MonoBehaviour {
         yield return Shot("start_brunnsparken");
         var tf = Object.FindFirstObjectByType<Traffic>();
         tr.clock = 12 * 3600; Weather.I.kind = Weather.Kind.Clear; Weather.I.chosen = true; Weather.I.Snap();
-        // #29: Mölnlycke terminal: buses turn round on a loop (no spinning on the spot), stand a while, and the board
-        // at the stop lists each line's bay
-        yield return View(w, "terminal_board", 8625f, -5952f, 270f, 1.7f, 0f);
-        yield return View(w, "terminal_above", 8635f, -5958f, 0f, 70f, 80f);
-        var fwd = new System.Collections.Generic.Dictionary<Transform, (Vector3 f, float t)>(); float worst = 0; string worstWho = "";
-        var standing = new System.Collections.Generic.Dictionary<string, float>();
-        for (float t0 = Time.time; Time.time - t0 < 150;) {
-            yield return null;
-            foreach (var part in tr.GetComponentsInChildren<Transform>()) {
-                if (part.parent == null || part.parent.parent != tr.transform || !part.parent.name.StartsWith("bus") || part != part.parent.GetChild(0)) continue;
-                if ((part.position - new Vector3(8625, part.position.y, -5960)).sqrMagnitude > 150 * 150) continue;
-                if (fwd.TryGetValue(part, out var was) && Time.time - was.t > 0) {
-                    float rate = Vector3.Angle(Vector3.ProjectOnPlane(was.f, Vector3.up), Vector3.ProjectOnPlane(part.forward, Vector3.up)) / (Time.time - was.t);
-                    if (rate > worst) { worst = rate; worstWho = $"{part.parent.name} at {part.position.x:0},{part.position.z:0}"; }
-                }
-                fwd[part] = (part.forward, Time.time);
-            }
-            foreach (var v in tr.Live()) if (v.mode == "bus" && v.atStop >= 0 && (v.pos - new Vector3(8625, v.pos.y, -5960)).sqrMagnitude < 60 * 60) {
-                string key = v.line + " " + v.dest; standing.TryGetValue(key, out var had); standing[key] = had + Time.deltaTime;
-            }
-            if (Time.time - t0 > 50 && Time.time - t0 < 50.05f) yield return Shot("terminal_above_t50");
-        }
-        log.WriteLine($"terminal: fastest bus turn {worst:0} deg/s ({worstWho})");
-        foreach (var kv in standing) log.WriteLine($"   stood at the terminal: {kv.Key} {kv.Value:0} s");
-        yield return Shot("terminal_above2");
+        // bus wheel wells: close views of buses
+        yield return FollowBus(w, new Vector3(1085, 0, -1950), "bus_side");
         log.WriteLine("perf " + string.Join(", ", TileBuilder.Slowest.Select(kv => $"{kv.Key} {kv.Value:0}")));
         log.WriteLine("done"); log.Close();
         Application.Quit();
@@ -163,9 +140,11 @@ public class BenchTmp : MonoBehaviour {
             var f = Quaternion.Euler(0, 0, 0) * Vector3.forward; // camera behind-left of the bus, looking along it
             var parts = Transit.I.GetComponentsInChildren<Transform>().Where(x => x.name.StartsWith("bus")).OrderBy(x => (x.position - bus.pos).sqrMagnitude).FirstOrDefault();
             if (parts == null) break; f = parts.forward;
-            var cp = bus.pos - f * 16 - Vector3.Cross(Vector3.up, f) * 4;
-            w.player.frozen = true; w.player.Teleport(new Vector3(cp.x, bus.pos.y + 3, cp.z), Mathf.Atan2(f.x, f.z) * Mathf.Rad2Deg);
-            w.player.cam.transform.localRotation = Quaternion.Euler(8, 0, 0);
+            // from 8 m off its left side, a little ahead of the middle, at eye height, looking at it
+            var sideL = -Vector3.Cross(Vector3.up, f).normalized; var cp = parts.position + sideL * 8 + f * 1.5f;
+            var look = parts.position - cp;
+            w.player.frozen = true; w.player.Teleport(new Vector3(cp.x, parts.position.y, cp.z), Mathf.Atan2(look.x, look.z) * Mathf.Rad2Deg);
+            w.player.cam.transform.localRotation = Quaternion.Euler(4, 0, 0);
             log.WriteLine($"{tag}{k}: bus {bus.line} at {bus.pos} stop {bus.atStop}");
             yield return Shot($"{tag}{k}"); w.player.frozen = false;
             yield return new WaitForSeconds(6);

@@ -29,6 +29,29 @@ public static class VehicleMeshes {
             Box(b, "tyre", new Vector3(sx * halfTrack, r, z), new Vector3(w, r * 2, r * 2), Color.white);
     }
 
+    /// A round wheel: a 16-sided tyre with its axle along x, and a lighter hub on the outer face (side sx).
+    static void RoundWheel(MeshBuf b, Vector3 c, float r, float w, float sx) {
+        const int N = 16; float x0 = c.x - w * .5f, x1 = c.x + w * .5f; var tyre = new Color32(255, 255, 255, 255);
+        Vector3 P(float x, int k, float rad) { float a = k * Mathf.PI * 2 / N; return new Vector3(x, c.y + Mathf.Cos(a) * rad, c.z + Mathf.Sin(a) * rad); }
+        for (int k = 0; k < N; k++) {
+            b.Quad("tyre", P(x0, k, r), P(x0, k + 1, r), P(x1, k + 1, r), P(x1, k, r), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, tyre); // tread
+            b.Quad("tyre", P(x1, k, r), P(x1, k + 1, r), new Vector3(x1, c.y, c.z), new Vector3(x1, c.y, c.z), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, tyre); // +x side
+            b.Quad("tyre", P(x0, k + 1, r), P(x0, k, r), new Vector3(x0, c.y, c.z), new Vector3(x0, c.y, c.z), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, tyre); // -x side
+            float xh = sx > 0 ? x1 + .01f : x0 - .01f; var hub = new Color32(150, 154, 160, 255);
+            if (sx > 0) b.Quad("vehicle", P(xh, k, r * .55f), P(xh, k + 1, r * .55f), new Vector3(xh, c.y, c.z), new Vector3(xh, c.y, c.z), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, hub);
+            else b.Quad("vehicle", P(xh, k + 1, r * .55f), P(xh, k, r * .55f), new Vector3(xh, c.y, c.z), new Vector3(xh, c.y, c.z), Vector2.zero, Vector2.up, Vector2.one, Vector2.right, hub);
+        }
+    }
+
+    /// The stretches of [-L/2, L/2] outside the wheel arches (centred at 'arches', radius ra).
+    static List<(float a, float b)> Spans(float L, float[] arches, float ra) {
+        var o = new List<(float, float)>(); float z = -L * .5f;
+        var sorted = new List<float>(arches); sorted.Sort();
+        foreach (var c in sorted) { if (c - ra > z) o.Add((z, c - ra)); z = c + ra; }
+        if (L * .5f > z) o.Add((z, L * .5f));
+        return o;
+    }
+
     static (Mesh, Material[]) Make(string key, System.Action<MeshBuf> build) {
         if (cache.TryGetValue(key, out var c)) return c;
         var b = new MeshBuf(); build(b);
@@ -66,17 +89,49 @@ public static class VehicleMeshes {
 
     /// Body of length L and width W as panels: a floor, side walls with see-through windows between belt and window top,
     /// a roof, and end walls where asked (with a windscreen). Inside are seats in pairs and yellow grab poles.
-    static void Shell(MeshBuf b, float L, float W, float floorY, float belt, float winTop, float roof, Color32 low, Color32 up, bool front, bool back, int seatRows) {
-        float hw = W * .5f, t = .08f;
-        Box(b, "vehicle", new Vector3(0, floorY - .06f, 0), new Vector3(W, .12f, L), low);                    // floor slab
-        Box(b, "vehicle", new Vector3(0, floorY + .005f, 0), new Vector3(W - 2 * t, .01f, L - .1f), FloorGrey); // floor covering
+    /// 'arches' (bus wheels): the z of each axle, where the lower walls and the floor edge leave a wheel arch of
+    /// radius 'ra' around a wheel centre at height 'ry', with a dark wheel housing behind it.
+    static void Shell(MeshBuf b, float L, float W, float floorY, float belt, float winTop, float roof, Color32 low, Color32 up, bool front, bool back, int seatRows,
+                      float[] arches = null, float ra = .62f, float ry = .5f) {
+        float hw = W * .5f, t = .08f, edge = .62f, skirt = floorY - .25f;
+        if (arches == null) Box(b, "vehicle", new Vector3(0, floorY - .06f, 0), new Vector3(W, .12f, L), low); // floor slab
+        else {
+            Box(b, "vehicle", new Vector3(0, floorY - .06f, 0), new Vector3(W - 2 * edge, .12f, L), low);
+            foreach (var (za, zb) in Spans(L, arches, ra)) foreach (float sx in new[] { -1f, 1f })
+                Box(b, "vehicle", new Vector3(sx * (hw - edge * .5f), floorY - .06f, (za + zb) * .5f), new Vector3(edge, .12f, zb - za), low);
+            var dark = new Color32(34, 36, 40, 255);
+            foreach (float zc in arches) foreach (float sx in new[] { -1f, 1f }) {
+                Box(b, "tyre", new Vector3(sx * (hw - edge), (skirt + ry + ra + .06f) * .5f, zc), new Vector3(.04f, ry + ra + .06f - skirt, 2 * ra), dark);       // inner side of the well
+                Box(b, "tyre", new Vector3(sx * (hw - t - (edge - t) * .5f), ry + ra + .08f, zc), new Vector3(edge - t, .04f, 2 * ra), dark);                       // top of the well
+            }
+        }
+        if (arches == null) Box(b, "vehicle", new Vector3(0, floorY + .005f, 0), new Vector3(W - 2 * t, .01f, L - .1f), FloorGrey); // floor covering
+        else { // round the wheel wells
+            Box(b, "vehicle", new Vector3(0, floorY + .005f, 0), new Vector3(W - 2 * edge, .01f, L - .1f), FloorGrey);
+            foreach (var (za, zb) in Spans(L - .1f, arches, ra)) foreach (float sx in new[] { -1f, 1f })
+                Box(b, "vehicle", new Vector3(sx * (hw - (edge + t) * .5f), floorY + .005f, (za + zb) * .5f), new Vector3(edge - t, .01f, zb - za), FloorGrey);
+        }
         Box(b, "vehicle", new Vector3(0, roof + .06f, 0), new Vector3(W, .12f, L), up);                       // roof
         Box(b, "vehicle", new Vector3(0, roof - .005f, 0), new Vector3(W - 2 * t, .01f, L - .1f), Lining);    // ceiling
         foreach (float sx in new[] { -1f, 1f }) {
             float x = sx * (hw - t * .5f), xi = sx * (hw - t - .005f);
-            Box(b, "vehicle", new Vector3(x, (floorY - .25f + belt) * .5f, 0), new Vector3(t, belt - floorY + .25f, L), low);  // lower wall, down over the skirt
+            if (arches == null) Box(b, "vehicle", new Vector3(x, (skirt + belt) * .5f, 0), new Vector3(t, belt - skirt, L), low);  // lower wall, down over the skirt
+            else {
+                foreach (var (za, zb) in Spans(L, arches, ra)) Box(b, "vehicle", new Vector3(x, (skirt + belt) * .5f, (za + zb) * .5f), new Vector3(t, belt - skirt, zb - za), low);
+                // over each arch: thin upright slices down to the arch's curve
+                const int n = 14;
+                foreach (float zc in arches) for (int q = 0; q < n; q++) {
+                    float s0 = zc - ra + 2 * ra * q / n, s1 = zc - ra + 2 * ra * (q + 1) / n, dz = (s0 + s1) * .5f - zc;
+                    float lo = ry + Mathf.Sqrt(Mathf.Max(0, ra * ra - dz * dz)) + .06f;
+                    Box(b, "vehicle", new Vector3(x, (lo + belt) * .5f, (s0 + s1) * .5f), new Vector3(t, belt - lo, s1 - s0 + .002f), low);
+                }
+            }
             Box(b, "vehicle", new Vector3(x, (winTop + roof) * .5f, 0), new Vector3(t, roof - winTop, L), up);                 // above the windows
-            Box(b, "vehicle", new Vector3(xi, (floorY + belt) * .5f, 0), new Vector3(.01f, belt - floorY, L - .1f), Lining);
+            if (arches == null) Box(b, "vehicle", new Vector3(xi, (floorY + belt) * .5f, 0), new Vector3(.01f, belt - floorY, L - .1f), Lining);
+            else { // the lining stops at the wheel arches (the well's own walls close them off)
+                foreach (var (za, zb) in Spans(L - .1f, arches, ra)) Box(b, "vehicle", new Vector3(xi, (floorY + belt) * .5f, (za + zb) * .5f), new Vector3(.01f, belt - floorY, zb - za), Lining);
+                foreach (float zc in arches) Box(b, "vehicle", new Vector3(xi, (ry + ra + .1f + belt) * .5f, zc), new Vector3(.01f, belt - ry - ra - .1f, 2 * ra), Lining);
+            }
             Box(b, "vwindow", new Vector3(x, (belt + winTop) * .5f, 0), new Vector3(.03f, winTop - belt, L - .1f), Color.white);
             for (float z = -L * .5f + .05f; z <= L * .5f; z += 1.6f) Box(b, "vehicle", new Vector3(x, (belt + winTop) * .5f, z), new Vector3(t, winTop - belt, .1f), up); // window pillars
         }
@@ -91,6 +146,8 @@ public static class VehicleMeshes {
         float pitch = .85f, z0 = -(seatRows - 1) * pitch * .5f;
         for (int r = 0; r < seatRows; r++) {
             float z = z0 + r * pitch;
+            bool overWheel = false; if (arches != null) foreach (float zc in arches) if (Mathf.Abs(z - zc) < ra + .35f) overWheel = true;
+            if (overWheel) continue; // the wheel housing stands there
             foreach (float sx in new[] { -1f, 1f }) {
                 float x = sx * (hw - .55f);
                 Box(b, "vehicle", new Vector3(x, floorY + .45f, z), new Vector3(.9f, .1f, .45f), Seat);
@@ -103,12 +160,13 @@ public static class VehicleMeshes {
 
     public static void Bus(MeshBuf b, string line) {
         const float L = 12f, W = 2.55f;
-        Shell(b, L, W, .38f, 1.25f, 2.6f, 3.05f, BusBlue, BusBlue, true, true, 9);
+        float zf = L * .5f - 2.6f, zr = -L * .5f + 3.2f;
+        Shell(b, L, W, .38f, 1.25f, 2.6f, 3.05f, BusBlue, BusBlue, true, true, 9, new[] { zf, zr });
         Box(b, "vehicle", new Vector3(0, 3.2f, -1), new Vector3(W - .3f, .2f, L - 4f), new Color32(220, 222, 224, 255)); // roof pods
         Box(b, "vehicle", new Vector3(-.75f, .85f, L * .5f - 1.1f), new Vector3(.7f, .9f, .7f), FloorGrey);              // driver's desk
         Sign(b, new Vector3(0, 2.83f, L * .5f + .02f), line);
         Box(b, "lamp", new Vector3(-.95f, .7f, L * .5f + .01f), new Vector3(.32f, .14f, .02f), Color.white); Box(b, "lamp", new Vector3(.95f, .7f, L * .5f + .01f), new Vector3(.32f, .14f, .02f), Color.white);
-        Wheels(b, 1.05f, .5f, .3f, L * .5f - 2.6f, -L * .5f + 3.2f);
+        foreach (float z in new[] { zf, zr }) foreach (float sx in new[] { -1f, 1f }) RoundWheel(b, new Vector3(sx * (W * .5f - .26f), .5f, z), .5f, .3f, sx);
     }
 
     // ---------------------------------------------------------------- trams: one section, 10 m, low floor
