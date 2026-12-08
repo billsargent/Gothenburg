@@ -14,8 +14,8 @@ public static partial class TileBuilder {
     static float Gl(Vector2 p) => Ground.Land(p.x, p.y, home);
 
     // terrain layers in Resources/TerrainLayers, in this order
-    public static readonly string[] Layers = { "pave", "grass", "cobble", "gravel", "sand", "rock" };
-    const byte LPave = 0, LGrass = 1, LCobble = 2, LGravel = 3, LSand = 4, LRock = 5;
+    public static readonly string[] Layers = { "pave", "grass", "cobble", "gravel", "sand", "rock", "moss" };
+    const byte LPave = 0, LGrass = 1, LCobble = 2, LGravel = 3, LSand = 4, LRock = 5, LMoss = 6;
 
     public class Lane { public Vector3[] pts; public string kind; public float width; public bool oneway, ring; }
     public class Result {
@@ -36,11 +36,12 @@ public static partial class TileBuilder {
 
         // ---------------------------------------------------------------- ground: terrain with water dug in
         var water = new byte[512 * 512]; var paint = new byte[512 * 512]; var lakes = new List<(List<Vector2[]> rings, float level)>();
+        System.Array.Fill(paint, LGrass); // land with no mapped use is green, not paving: most of it is gardens, verges and wild ground
         bool anyWater = false, seaWater = false;
         var order = new[] { "residential", "commercial", "industrial", "railway", "parking", "cemetery", "wood", "grass", "park", "sports", "beach", "rock", "plaza" };
         foreach (var kind in order)
             foreach (var a in t.areas) if (a.Kind == kind) {
-                byte l = kind switch { "railway" => LGravel, "industrial" => LPave, "cemetery" or "wood" or "grass" or "park" or "sports" => LGrass, "beach" => LSand, "rock" => LRock, "plaza" => LCobble, _ => LPave };
+                byte l = kind switch { "railway" => LGravel, "residential" or "cemetery" or "grass" or "park" or "sports" => LGrass, "wood" => LMoss, "beach" => LSand, "rock" => LRock, "plaza" => LCobble, _ => LPave };
                 Geo.Fill(paint, 512, 1, org, a.rings, l);
             }
         // each water area gets a level: the sea and the river sit at 0, lakes at the height of their shore
