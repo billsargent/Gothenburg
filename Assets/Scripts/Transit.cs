@@ -22,11 +22,19 @@ public class Transit : MonoBehaviour {
     public double clock = 15 * 3600; // seconds since midnight; the lighting is set for 15:00
     public float timeScale = 1;
 
-    /// A shown vehicle. d is where it really is: the timetable's distance, except that it holds at red lights
-    /// (Traffic.StopAhead) and then catches up a little faster than it cruises; -1 before it is first placed.
-    class Vehicle { public Route r; public int k; public GameObject root; public Transform[] parts; public bool seen; public float d = -1, stopAt = -1; }
-    /// The stop a shown vehicle stands at now, or -1: the timetable says it is at the stop and it has got there.
+    /// A shown vehicle. d is where it really is and spd its speed: it follows the timetable's distance, but
+    /// accelerates and brakes, holds at red lights (Traffic.StopAhead), keeps its distance behind the vehicle
+    /// ahead, stands at each stop for a while even when late, and then catches up a little faster than it cruises.
+    /// d is -1 before it is first placed.
+    class Vehicle {
+        public Route r; public int k; public GameObject root; public Transform[] parts; public bool seen;
+        public float d = -1, stopAt = -1, spd, lastSched = -1;
+        public int dwellStop = -1, doneStop = -1; public double dwellUntil;
+    }
+    /// The stop a shown vehicle stands at now, or -1: it is dwelling there, or the timetable says it is at the
+    /// stop and it has got there.
     int AtStop(Vehicle v) {
+        if (v.dwellStop >= 0) return v.dwellStop;
         var (ds, at) = Where(v.r, (float)(clock - Departure(v.r, v.k)));
         return at >= 0 && (v.d < 0 || v.d >= ds - 1f) ? at : -1;
     }
@@ -222,12 +230,15 @@ public class Transit : MonoBehaviour {
                 float e = (float)(clock - Departure(r, k));
                 var (d, _) = Where(r, e);
                 live.TryGetValue((r, k), out var veh);
-                if (veh != null && veh.d >= 0 && veh.d < d) d = Follow(veh, d);
+                if (veh != null && veh.d >= 0) d = Follow(veh, d);
                 var head = At(r, d);
                 bool mine = Riding != null && Riding.r == r && Riding.k == k; // the ride keeps going wherever it is
                 if (!mine && (new Vector2(head.x, head.z) - c).sqrMagnitude > rad * rad) continue;
                 if (!mine && !GbgWorld.I.IsLoaded(head)) continue;
-                if (veh == null) live[(r, k)] = veh = Take(r, k);
+                if (veh == null) {
+                    live[(r, k)] = veh = Take(r, k); veh.lastSched = d;
+                    for (int s = 0; s < r.stopD.Length; s++) if (r.stopD[s] < d - 1) veh.doneStop = s; // stops already passed
+                }
                 veh.seen = true; veh.d = d; Place(veh, d);
             }
         }
@@ -238,31 +249,65 @@ public class Transit : MonoBehaviour {
         UpdateRide();
     }
 
-    /// Where a shown vehicle goes this frame when the timetable has it at 'sched', further on: towards it at up to
-    /// a quarter over its cruising speed, but not past the stop line of a red light ahead. A vehicle that has fallen
-    /// far behind (time skipped ahead) jumps to the timetable.
+    /// Where a shown vehicle goes this frame when the timetable has it at 'sched': it speeds up (to a little over
+    /// its cruising speed while late) and brakes for whatever comes first: the timetable, its next stop, the stop
+    /// line of a red light, or the back of the vehicle ahead. At each stop it stands at least a short while, so
+    /// people can get on, even when late. Only a vehicle far behind (time skipped ahead) that nobody rides jumps.
     float Follow(Vehicle v, float sched) {
-        if (sched - v.d > 150) return sched;
         var r = v.r; bool tram = r.mode == "tram";
-        float step = (tram ? 11f : 12.5f) * 1.25f * Time.deltaTime * Mathf.Max(1, timeScale);
-        float to = Mathf.Min(sched, v.d + step);
-        if (Traffic.I != null && v.parts.Length > 0) {
-            var front = v.parts[0]; var f = front.forward; f.y = 0;
+        float dt = Time.deltaTime * timeScale; if (dt <= 0) return v.d;
+        float cruise = tram ? 11f : 12.5f, acc = tram ? 1.0f : 1.1f, brake = 1.3f;
+        if (sched - v.d > 600 && v != Riding) {
+            v.spd = cruise; v.lastSched = sched; v.dwellStop = -1; v.stopAt = -1;
+            for (int s = 0; s < r.stopD.Length; s++) if (r.stopD[s] < sched - 1) v.doneStop = s;
+            return sched;
+        }
+        float schedV = v.lastSched >= 0 ? Mathf.Max(0, (sched - v.lastSched) / dt) : 0; v.lastSched = sched;
+        float want = Mathf.Min(cruise * 1.3f, schedV + Mathf.Sqrt(2 * acc * Mathf.Max(0, sched - v.d)));
+        float limit = sched - v.d;
+        // its own stops (not the first and last): pull up and stand there a while
+        if (v.dwellStop >= 0) {
+            limit = Mathf.Min(limit, 0);
+            if (clock >= v.dwellUntil && sched > v.d + .5f) { v.doneStop = v.dwellStop; v.dwellStop = -1; }
+        } else {
+            for (int s = Mathf.Max(1, v.doneStop + 1); s < r.stopD.Length - 1; s++) {
+                float to = r.stopD[s] - v.d; if (to < -1) { v.doneStop = s; continue; }
+                if (to < 1 && v.spd < 1) { v.dwellStop = s; v.dwellUntil = clock + (tram ? 15 : 12); limit = Mathf.Min(limit, 0); }
+                else limit = Mathf.Min(limit, Mathf.Max(0, to));
+                break;
+            }
+        }
+        if (v.parts.Length > 0) {
+            var front = v.parts[0]; var f = front.forward; f.y = 0; f.Normalize();
             var tip = front.position + front.forward * (r.sectionLen * .5f);
             // a red light ahead sets a stop line, which holds until the light turns green; looked at from 12 m back so
             // the line still counts when the vehicle is right at it
-            if (v.stopAt >= 0) {
-                float again = Traffic.I.StopAhead(tip - f.normalized * 12, f, 60);
-                if (float.IsInfinity(again) || Mathf.Abs(again - 12 - (v.stopAt + 1.5f - v.d)) > 6) v.stopAt = -1;
+            if (Traffic.I != null) {
+                if (v.stopAt >= 0) {
+                    float again = Traffic.I.StopAhead(tip - f * 12, f, 60);
+                    if (float.IsInfinity(again) || Mathf.Abs(again - 12 - (v.stopAt + 1.5f - v.d)) > 6) v.stopAt = -1;
+                }
+                if (v.stopAt < 0) { float line = Traffic.I.StopAhead(tip, f, 45); if (!float.IsInfinity(line)) v.stopAt = v.d + line - 1.5f; }
+                if (v.stopAt >= 0) { float left = Mathf.Max(0, v.stopAt - v.d); limit = Mathf.Min(limit, left); if (left < 3) HeldFrames++; }
             }
-            if (v.stopAt < 0) { float line = Traffic.I.StopAhead(tip, f, 45); if (!float.IsInfinity(line)) v.stopAt = v.d + line - 1.5f; }
-            if (v.stopAt >= 0) {
-                float left = Mathf.Max(0, v.stopAt - v.d); // brake to the line at about 1.2 m/s2
-                to = Mathf.Min(to, v.d + Mathf.Min(left, Mathf.Sqrt(2 * 1.2f * left) * Time.deltaTime * Mathf.Max(1, timeScale) + .01f));
-                if (left < 3) HeldFrames++;
+            // the tram or bus ahead on the same way: stay 4 m behind its back
+            var side = new Vector3(f.z, 0, -f.x);
+            foreach (var o in live.Values) {
+                if (o == v || o.parts == null) continue;
+                foreach (var p in o.parts) {
+                    var rel = p.position - tip; float a = Vector3.Dot(rel, f);
+                    if (a < 0 || a > 80 || Mathf.Abs(Vector3.Dot(rel, side)) > 2.6f || Vector3.Dot(p.forward, f) < .3f) continue;
+                    limit = Mathf.Min(limit, Mathf.Max(0, a - o.r.sectionLen * .5f - 4));
+                }
             }
+            // and a car ahead in its lane (trams share the street with cars in many places): 3 m behind it
+            if (Traffic.I != null) limit = Mathf.Min(limit, Mathf.Max(0, Traffic.I.CarAhead(tip, f, 60) - 3));
         }
-        return Mathf.Max(v.d, to);
+        want = Mathf.Min(want, Mathf.Sqrt(2 * brake * Mathf.Max(0, limit)));
+        v.spd = Mathf.MoveTowards(v.spd, want, (want > v.spd ? acc : 4f) * dt);
+        float step = Mathf.Min(v.spd * dt, Mathf.Max(0, limit));
+        if (step < v.spd * dt) v.spd = step / dt;
+        return v.d + step;
     }
 
     Vehicle Take(Route r, int k) {

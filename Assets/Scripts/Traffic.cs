@@ -371,6 +371,18 @@ public class Traffic : MonoBehaviour {
         return false;
     }
 
+    /// For trams and buses: metres from the front 'tip' (heading f) to the back of the nearest car ahead in its
+    /// way and going the same way, within 'reach'; infinity if none.
+    public float CarAhead(Vector3 tip, Vector3 f, float reach) {
+        var side = new Vector3(f.z, 0, -f.x); float best = float.PositiveInfinity;
+        foreach (var c in cars) {
+            var rel = c.pos - tip; float a = Vector3.Dot(rel, f);
+            if (a < 0 || a > reach || Mathf.Abs(Vector3.Dot(rel, side)) > 2.3f || Vector3.Dot(c.fwd, f) < .3f) continue;
+            best = Mathf.Min(best, a - 2.3f);
+        }
+        return best;
+    }
+
     readonly List<(Vector3 p, Vector3 f, float half, bool still)> obstacles = new();
     readonly List<(Vector3 p, Vector3 f, bool front, bool still)> trams = new();
 
@@ -419,7 +431,8 @@ public class Traffic : MonoBehaviour {
             foreach (var (op, of, oh, still) in obstacles) {
                 var d = op - c.pos; if (d.sqrMagnitude < .01f) continue; float ahead = Vector3.Dot(d, c.fwd);
                 if (ahead <= 0 || ahead > 40) continue;
-                if (Mathf.Abs(Vector3.Dot(d, right)) > 1.7f) continue;
+                // a tram or bus is wider than a car and its tracks or lane need not be centred on the car's lane
+                if (Mathf.Abs(Vector3.Dot(d, right)) > (oh > 3 ? 2.3f : 1.7f)) continue;
                 float gp = ahead - oh - 2.3f - 2f;
                 if (gp < gap) { gap = gp; busAhead = still; busAt = op; }
             }
