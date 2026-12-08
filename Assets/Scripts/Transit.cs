@@ -5,7 +5,7 @@ using UnityEngine;
 /// Trams, buses and ferries running the OSM route shapes on a synthetic timetable (fixed headway per mode,
 /// a cruise speed with acceleration, a dwell at each stop). The whole network is simulated by clock time;
 /// only vehicles near the player get a GameObject. GTFS from Trafiklab replaces the timetable later.
-public class Transit : MonoBehaviour {
+public partial class Transit : MonoBehaviour {
     [System.Serializable] class RouteFile { public RouteData[] routes; }
     [System.Serializable] class StopData { public string name; public float d, bay; }
     [System.Serializable] class RouteData { public string mode, @ref, name, colour, to; public int interval; public float[] x, z; public int[] bridge; public float[] off; public float length; public StopData[] stops; }
@@ -258,7 +258,7 @@ public class Transit : MonoBehaviour {
         foreach (var kv in live) if (!kv.Value.seen && kv.Value != Riding) gone.Add(kv.Key);
         foreach (var key in gone) { var v = live[key]; live.Remove(key); v.root.SetActive(false); Destroy(v.root); }
         if (Riding != null && !Riding.seen) Leave();
-        UpdateRide();
+        UpdateRide(); Tunnels();
     }
 
     /// Where a shown vehicle goes this frame when the timetable has it at 'sched': it speeds up (to a little over
