@@ -31,6 +31,8 @@ public partial class Transit : MonoBehaviour {
         public Route r; public int k; public GameObject root; public Transform[] parts; public bool seen;
         public float d = -1, stopAt = -1, spd, lastSched = -1;
         public int dwellStop = -1, doneStop = -1; public double dwellUntil;
+        /// What d lost to rounding (a float steps 3 cm at 485 km, more than a slow train moves in a frame).
+        public double frac;
     }
     /// The stop a shown vehicle stands at now, or -1: it is dwelling there, or the timetable says it is at the
     /// stop and it has got there.
@@ -72,6 +74,9 @@ public partial class Transit : MonoBehaviour {
             float t = 0;
             for (int s = 0; s < n; s++) {
                 r.stopNames[s] = d.stops[s].name; r.stopD[s] = Mathf.Min(d.stops[s].d, r.cum[^1]); r.stopBay[s] = d.stops[s].bay;
+                // a train starts with all its cars on the track: the line begins at the buffer stop, and the cars behind
+                // a front at the very start stood off its end, sloping down to whatever ground was there
+                if (train && s == 0) r.stopD[0] = Mathf.Min(Mathf.Max(r.stopD[0], 5 * (VehicleMeshes.TrainL + .6f) + 5), r.cum[^1] * .5f);
                 if (s > 0) t += Leg(r.stopD[s] - r.stopD[s - 1], v, acc);
                 // at the first stop it stands a while before leaving, so people can get on; none at the last
                 bool busy = d.stops[s].name != null && linesAt.TryGetValue(d.stops[s].name, out var ls) && ls.Count >= 4;
@@ -240,6 +245,9 @@ public partial class Transit : MonoBehaviour {
     /// each portal to 7 m. ya, yb are the ground at the portals and u how far along between them.
     public static float TunnelDepth(Route r, float d, out float ya, out float yb, out float u) {
         ya = yb = u = 0;
+        // the train's strip has its own smoothed track profile, tunnels and the covered tracks under Stockholm C included
+        // (dipping there tilted the train 5° at the platform)
+        if (r.train) return 0;
         var (lo, hi, _) = Seg(r, d);
         // the piece from point k to k+1 is in the tunnel when point k+1 is (the point a way starts at carries the flag of
         // the way before it); the tunnel runs from portal a to portal b
@@ -275,6 +283,9 @@ public partial class Transit : MonoBehaviour {
                 if (!mine && !GbgWorld.I.IsLoaded(head)) continue;
                 if (veh == null) {
                     live[(r, k)] = veh = Take(r, k); veh.lastSched = d;
+                    // already under way by the timetable: at its speed now, not from standing (a train took minutes to
+                    // catch up from 0 at 0.45 m/s² and never reached the platform while you watched)
+                    veh.spd = Mathf.Max(0, Where(r, e + .5f).d - Where(r, e - .5f).d);
                     for (int s = 0; s < r.stopD.Length; s++) if (r.stopD[s] < d - 1) veh.doneStop = s; // stops already passed
                 }
                 veh.seen = true; veh.d = d; Place(veh, d); Pax(veh);
@@ -351,7 +362,8 @@ public partial class Transit : MonoBehaviour {
         v.spd = Mathf.MoveTowards(v.spd, want, (want > v.spd ? acc : 4f) * dt);
         float step = Mathf.Min(v.spd * dt, Mathf.Max(0, limit));
         if (step < v.spd * dt) v.spd = step / dt;
-        return v.d + step;
+        double nd = v.d + v.frac + step; float fd = (float)nd; v.frac = nd - fd;
+        return fd;
     }
 
     Vehicle Take(Route r, int k) {
@@ -490,7 +502,8 @@ public partial class Transit : MonoBehaviour {
     }
 
     void Board(Vehicle v) {
-        var w = GbgWorld.I; Riding = v; rideYaw = 0; ridePitch = 0; lastStop = -1;
+        // on a train, facing the window: the high seat back in front fills the view ahead
+        var w = GbgWorld.I; Riding = v; rideYaw = v.r.train ? -65 : 0; ridePitch = 0; lastStop = -1;
         w.player.frozen = true; w.player.GetComponent<CharacterController>().enabled = false;
         w.cam.transform.SetParent(v.parts[0], false);
     }

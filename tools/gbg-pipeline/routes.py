@@ -492,11 +492,30 @@ def main():
             print(f"no data/rail/{rel}.json: run python rail.py --rel {rel}")
             continue
         shape = [xz(*p) for p in line["pts"]]
+        # stop distances along the projected line (the game's metres): rail.py measures on the ground, and SWEREF 99 TM
+        # stretches lengths away from its central meridian, 700 m by Stockholm
+        cum = [0.0]
+        for p, q in zip(shape, shape[1:]):
+            cum.append(cum[-1] + math.dist(p, q))
+        stops, k0 = [], 0
+        for st in line["stops"]:
+            c = xz(st["lat"], st["lon"])
+            best = None
+            for k in range(k0, len(shape) - 1):
+                (ax, az), (bx, bz) = shape[k], shape[k + 1]
+                dx, dz = bx - ax, bz - az
+                L2 = dx * dx + dz * dz
+                t = 0 if L2 == 0 else max(0, min(1, ((c[0] - ax) * dx + (c[1] - az) * dz) / L2))
+                dd = math.dist(c, (ax + t * dx, az + t * dz))
+                if best is None or dd < best[0] - 1e-6:
+                    best = (dd, k, cum[k] + t * math.sqrt(L2))
+            k0 = best[1]
+            stops.append(dict(name=st["name"], d=round(best[2], 1), bay=0))
         first, last = line["stops"][0]["name"], line["stops"][-1]["name"]
         out.append(dict(mode="train", ref="Tåg", name=f"Regionaltåg {first} – {last}", colour="", to=last,
                         interval=120, x=[round(p[0], 1) for p in shape], z=[round(p[1], 1) for p in shape],
-                        bridge=line.get("flags") or [0] * len(shape), off=[0.0] * len(shape), length=line["length"],
-                        stops=[dict(name=st["name"], d=st["d"], bay=0) for st in line["stops"]]))
+                        bridge=line.get("flags") or [0] * len(shape), off=[0.0] * len(shape), length=round(cum[-1], 1),
+                        stops=stops))
     out.sort(key=lambda r: (r["mode"], r["ref"].zfill(4), r["name"]))
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(dict(routes=out), f, ensure_ascii=False, separators=(",", ":"))
