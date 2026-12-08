@@ -83,6 +83,7 @@ public static partial class TileBuilder {
             res.controls.Add((q.p, q.kind));
             if (q.kind is "crossing=zebra" or "crossing=traffic_signals") xings.Add(q.p);
         }
+        RoadGrid allRoads = null;
         foreach (var r in t.roads) {
             if ((r.flags & GbgTile.FTunnel) != 0 || r.pts.Length < 2) continue;
             string k = r.Kind; string mat; float y; Color32 col = Color.white;
@@ -107,7 +108,12 @@ public static partial class TileBuilder {
                 var p3 = new Vector3[pts.Length]; for (int q = 0; q < pts.Length; q++) p3[q] = new(pts[q].x, hs[q], pts[q].y);
                 res.lanes.Add(new Lane { pts = p3, kind = k, width = r.width, oneway = (r.flags & GbgTile.FOneway) != 0, ring = (r.flags & GbgTile.FRoundabout) != 0 });
             }
-            if (bridge) { bridgeLines.Add((r.pts, r.width)); BridgeSides(bridges, pts, r.width, hs, OverSea(pts)); }
+            if (bridge) {
+                bridgeLines.Add((r.pts, r.width));
+                // no parapet where another road joins the deck at about its height (ramps, merging carriageways)
+                var me = r; allRoads ??= new RoadGrid(t, true);
+                BridgeSides(bridges, pts, r.width, hs, OverSea(pts), (q, y) => { var o = allRoads.Under(q, me); return o != null && ((o.flags & GbgTile.FBridge) != 0 || y - Gl(q) < 3.5f); });
+            }
             if (r.name != null && k is not ("footway" or "path" or "steps" or "cycleway" or "service" or "track")) for (int q = 0; q + 1 < r.pts.Length; q++) res.named.Add((r.pts[q], r.pts[q + 1], r.name));
             if (k is "primary" or "secondary" or "tertiary" or "unclassified" or "residential" && r.width >= 5.5f && (r.flags & GbgTile.FOneway) == 0) Dashes(buf, pts, hs, .006f);
             // edge lines on the main roads, and lane lines between the lanes of one-way roads with more than one
@@ -456,7 +462,7 @@ public static partial class TileBuilder {
             s += l;
         }
     }
-    static void BridgeSides(MeshBuf b, Vector2[] pts, float w, float[] ys, bool overSea) {
+    static void BridgeSides(MeshBuf b, Vector2[] pts, float w, float[] ys, bool overSea, System.Func<Vector2, float, bool> joined) {
         // short bridges over the canals and the river are the old stone arches: granite sides that come down to the
         // water at the ends and arch up in the middle. Longer ones, and overpasses, are concrete with a flat underside.
         float total = 0; var arc = new float[pts.Length];
@@ -473,9 +479,16 @@ public static partial class TileBuilder {
             float l = Vector2.Distance(p0, p1);
             b.Quad(mat, new(p0.x, b0, p0.y), new(p0.x, t0, p0.y), new(p1.x, t1, p1.y), new(p1.x, b1, p1.y), new(0, b0), new(0, t0), new(l, t1), new(l, b1), Color.white);
         }
+        // which parapet pieces stand (per side, per segment): none where another road joins
+        var open = new Dictionary<float, bool[]>();
+        foreach (float side in new[] { 1f, -1f }) {
+            var q = Offset(pts, side * (w * .5f + .6f)); var o = open[side] = new bool[pts.Length];
+            for (int k = 0; k + 1 < pts.Length; k++) o[k] = joined((q[k] + q[k + 1]) * .5f, (ys[k] + ys[k + 1]) * .5f) || joined(q[k], ys[k]) || joined(q[k + 1], ys[k + 1]);
+        }
         foreach (float side in new[] { 1f, -1f }) {
             var e = Offset(pts, side * w * .5f);
             for (int k = 0; k + 1 < e.Length; k++) {
+                if (open[side][k]) continue;
                 int i0 = side > 0 ? k + 1 : k, i1 = side > 0 ? k : k + 1; // outward-facing
                 Side(e[i0], e[i1], Under(i0), ys[i0] + .9f, Under(i1), ys[i1] + .9f);
                 Side(e[i1], e[i0], ys[i1], ys[i1] + .9f, ys[i0], ys[i0] + .9f); // inner face of the parapet
@@ -491,6 +504,7 @@ public static partial class TileBuilder {
         foreach (float side in new[] { 1f, -1f }) {
             var o = Offset(pts, side * (w * .5f + .12f)); var i = Offset(pts, side * (w * .5f - .12f));
             for (int k = 0; k + 1 < pts.Length; k++) {
+                if (open[side][k]) continue;
                 float y0 = ys[k] + .92f, y1 = ys[k + 1] + .92f;
                 Vector3 a = new(o[k].x, y0, o[k].y), bb = new(o[k + 1].x, y1, o[k + 1].y), c = new(i[k + 1].x, y1, i[k + 1].y), d = new(i[k].x, y0, i[k].y);
                 if (side > 0) b.Quad(mat, d, c, bb, a, o[k], o[k + 1], i[k + 1], i[k], Color.white); else b.Quad(mat, a, bb, c, d, o[k], o[k + 1], i[k + 1], i[k], Color.white);
@@ -907,9 +921,11 @@ public static partial class TileBuilder {
             Mark(p, 1.5f);
         }
         static int Broadleaf(uint h) => 3 + (int)(Geo.Rand(h, 5) * 3.999f);
-        // mapped trees first
+        // mapped trees first (but none standing in a carriageway, where the mapped position or the road's
+        // estimated width puts them)
+        var grid = new RoadGrid(t);
         foreach (var q in t.pois) {
-            if (!q.kind.StartsWith("tree")) continue;
+            if (!q.kind.StartsWith("tree") || grid.On(q.p, .8f)) continue;
             var lp = q.p - org; if (lp.x < 0 || lp.y < 0 || lp.x >= T || lp.y >= T) continue;
             uint h = Geo.Hash(q.p.x, q.p.y);
             int model = q.kind == "tree=needle" ? 2 : Geo.Rand(h, 4) < .25f ? (Geo.Rand(h, 6) < .5f ? 0 : 1) : Broadleaf(h);
@@ -1146,7 +1162,38 @@ public static partial class TileBuilder {
         return head - Vector3.up * .3f;
     }
 
+    /// The carriageways of a tile (not footways, tunnels or bridges) on a 16 m grid, to keep things that stand by
+    /// the road (signs, trees) off it.
+    class RoadGrid {
+        readonly Dictionary<(int, int), List<(Vector2 a, Vector2 b, float half, GbgTile.Road r)>> cells = new();
+        public RoadGrid(GbgTile t, bool bridges = false) {
+            foreach (var r in t.roads) {
+                if (r.Kind is "footway" or "path" or "steps" or "cycleway" or "track" or "pedestrian" || (r.flags & GbgTile.FTunnel) != 0) continue;
+                if (!bridges && (r.flags & GbgTile.FBridge) != 0) continue;
+                for (int k = 0; k + 1 < r.pts.Length; k++) {
+                    Vector2 a = r.pts[k], c = r.pts[k + 1]; float h = r.width * .5f;
+                    int x0 = Mathf.FloorToInt((Mathf.Min(a.x, c.x) - h) / 16), x1 = Mathf.FloorToInt((Mathf.Max(a.x, c.x) + h) / 16);
+                    int z0 = Mathf.FloorToInt((Mathf.Min(a.y, c.y) - h) / 16), z1 = Mathf.FloorToInt((Mathf.Max(a.y, c.y) + h) / 16);
+                    for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) { if (!cells.TryGetValue((x, z), out var l)) cells[(x, z)] = l = new(); l.Add((a, c, h, r)); }
+                }
+            }
+        }
+        /// Whether p is on a carriageway or within 'pad' metres of one.
+        public bool On(Vector2 p, float pad) {
+            if (!cells.TryGetValue((Mathf.FloorToInt(p.x / 16), Mathf.FloorToInt(p.y / 16)), out var l)) return false;
+            foreach (var (a, c, h, _) in l) if (Geo.SegDist(p, a, c) < h + pad) return true;
+            return false;
+        }
+        /// The road (other than 'not') whose carriageway p is on, or null.
+        public GbgTile.Road Under(Vector2 p, GbgTile.Road not) {
+            if (!cells.TryGetValue((Mathf.FloorToInt(p.x / 16), Mathf.FloorToInt(p.y / 16)), out var l)) return null;
+            foreach (var (a, c, h, r) in l) if (r != not && Geo.SegDist(p, a, c) < h) return r;
+            return null;
+        }
+    }
+
     static void StreetSigns(MeshBuf b, GbgTile t) {
+        var grid = new RoadGrid(t);
         // vertices shared by roads with different names are junctions
         var at = new Dictionary<(int, int), HashSet<string>>();
         (int, int) Key(Vector2 p) => (Mathf.RoundToInt(p.x * 2), Mathf.RoundToInt(p.y * 2));
@@ -1163,7 +1210,16 @@ public static partial class TileBuilder {
                 if (near) continue;
                 var into = (r.pts[i1] - p); if (into.magnitude < 6) continue; into.Normalize();
                 var right = new Vector2(into.y, -into.x);
-                var pos = p + into * 4f + right * (r.width * .5f + 1.4f);
+                // the plate spans across the corner, so the post stands far enough back that neither the plate
+                // nor the post is over this road or the one it meets
+                float half = (TextWidth(r.name, .17f) + .3f) * .5f, back = r.width * .5f + .5f + half;
+                Vector2 pos = default; bool ok = false;
+                foreach (float along in new[] { 4f, 6f, 8f, 10f, 13f, 16f }) {
+                    if (along > (r.pts[i1] - p).magnitude) break;
+                    pos = p + into * along + right * back;
+                    if (!grid.On(pos, .4f) && !grid.On(pos + right * half, .3f) && !grid.On(pos - right * half, .3f)) { ok = true; break; }
+                }
+                if (!ok) continue;
                 b.yOff = Gl(pos); Sign(b, pos, into, r.name, 2.55f, "signblue", new Color32(255, 255, 255, 255), .17f); b.yOff = 0;
                 placed.Add((p, r.name));
             }
