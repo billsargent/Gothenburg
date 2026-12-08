@@ -25,8 +25,15 @@ public static class Mats {
             sb.Append("ÅÄÖåäöÉéÜüØøÆæ–—’´");
             font.RequestCharactersInTexture(sb.ToString(), FontSize, FontStyle.Bold);
             var tm = Get("text"); tm.mainTexture = font.material.mainTexture;
-            Font.textureRebuilt += f => { if (f == font) tm.mainTexture = font.material.mainTexture; };
+            Font.textureRebuilt += f => { if (f == font) { tm.mainTexture = font.material.mainTexture; glyphs.Clear(); } };
             return font;
         }
+    }
+
+    /// Glyph metrics for the sign font, cached: the native lookup is slow enough to show when a tile letters hundreds of signs.
+    static readonly System.Collections.Generic.Dictionary<char, (bool ok, CharacterInfo ci)> glyphs = new();
+    public static bool Glyph(char ch, out CharacterInfo ci) {
+        if (!glyphs.TryGetValue(ch, out var g)) { g.ok = Font.GetCharacterInfo(ch, out g.ci, FontSize, FontStyle.Bold); glyphs[ch] = g; }
+        ci = g.ci; return g.ok;
     }
 }

@@ -512,7 +512,7 @@ def chain_lines(lines):
     return out
 
 
-def burn_lines(land, water, gx, gz, step, tiles, passes=3, soft=None):
+def burn_lines(land, water, gx, gz, step, tiles, passes=3, soft=None, tile_size=512.0):
     """Lay every road and track into the ground with a limited grade.
 
     Along each line the ground is opened (bumps narrower than ~25 m removed: outside the city's ground model the
@@ -605,7 +605,21 @@ def burn_lines(land, water, gx, gz, step, tiles, passes=3, soft=None):
     for n, (grade, rank, half, P, ds) in enumerate(dense):
         for k in range(len(P)):
             at[(round(float(P[k, 0]) * 2), round(float(P[k, 1]) * 2))].append((n, k))
-    nodes = [v for v in at.values() if len({n for n, _ in v}) > 1]
+    # not junctions: points where every line merely ends on the edge of a tile (two lines cut off by the edge of the
+    # tiled area can happen to end at the same spot), and a ground line touching a bridge between its ends (it
+    # passes under; joining would pin a road to the deck height)
+    def edge_end(n, k):
+        if 0 < k < len(dense[n][3]) - 1:
+            return False
+        x, z = (float(c) / tile_size for c in dense[n][3][k])
+        return min(abs(x - round(x)), abs(z - round(z))) * tile_size < .05
+
+    def real(v):
+        if len({n for n, _ in v}) < 2 or all(edge_end(n, k) for n, k in v):
+            return False
+        on = [bool(spans[n][k]) and 0 < k < len(dense[n][3]) - 1 for n, k in v]
+        return all(on) or not any(on)
+    nodes = [v for v in at.values() if real(v)]
     # parallel twins: the two carriageways of a divided road, or the two tracks of a line, are separate ways a few
     # metres apart. Laid in one by one they can end up at very different heights (a cutting on one side, the old
     # ground on the other) with a cliff between them, so points that face a twin of the same rank within 25 m are
