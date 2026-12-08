@@ -25,3 +25,7 @@ CORRIDORS = [
 ]
 
 TILE = 512.0  # metres; tile (i, j) covers x in [i*TILE, (i+1)*TILE), z likewise
+
+# Long-distance train: OSM route relation "Tåg 1XX: Göteborg C => Stockholm Central" (SJ). rail.py reads it.
+LONG_RAIL = 21493220
+LONG_RAILS = [21493220, 21493221]  # both directions; the strip is tiled along the first

@@ -49,7 +49,7 @@ public class TitleScreen : MonoBehaviour {
         if (kb == null) return;
         if (kb.enterKey.wasPressedThisFrame || kb.spaceKey.wasPressedThisFrame) Begin(started ? -1 : 0);
         else if (started && kb.escapeKey.wasPressedThisFrame) Begin(-1);
-        for (int k = 0; k < GbgWorld.Places.Length && k < 10; k++) if (kb[k == 9 ? Key.Digit0 : (Key)((int)Key.Digit1 + k)].wasPressedThisFrame) Begin(k);
+        for (int k = 0; k < GbgWorld.Places.Length && k < 12; k++) if (kb[GbgWorld.PlaceKey(k)].wasPressedThisFrame) Begin(k);
     }
 
     void LateUpdate() {
@@ -113,7 +113,7 @@ public class TitleScreen : MonoBehaviour {
         for (int k = 0; k < n; k++) {
             bool resume = started && k == 0; int place = started ? k - 1 : k;
             string text = resume ? "Continue" : GbgWorld.Places[place].name;
-            string key = resume ? "Esc" : ((place + 1) % 10).ToString();
+            string key = resume ? "Esc" : GbgWorld.PlaceKeyName(place);
             var r = new Rect(x - 14, y + k * 38, 360, 36);
             bool hi = r.Contains(mouse); if (hi) now = k;
             if (hi || (k == 0 && hover < 0)) { GUI.color = new Color(1, 1, 1, .1f * keep.a); GUI.DrawTexture(r, line); GUI.color = new Color(.98f, .78f, .18f, keep.a); GUI.DrawTexture(new Rect(r.x, r.y + 6, 4, 24), line); GUI.color = keep; }
@@ -128,7 +128,7 @@ public class TitleScreen : MonoBehaviour {
         if (open && Event.current.type == EventType.MouseDown && qr.Contains(mouse)) { Event.current.Use(); Application.Quit(); }
 
         Shadow(new Rect(30, H - 44, W - 60, 40),
-            "Enter to start · 1–0 pick a place · in the city: WASD move, Shift run, V fly, E board a tram or bus or enter a shop, Esc menu        " +
+            "Enter to start · 1–0, -, = pick a place · in the city: WASD move, Shift run, V fly, E board a tram, bus or train or enter a shop, Esc menu        " +
             "Map data © OpenStreetMap contributors (ODbL) · Elevation: Göteborgs Stad (CC0), Terrain Tiles (Mapzen, incl. Copernicus EU-DEM)", foot, 1);
         GUI.matrix = m; GUI.color = Color.white;
     }

@@ -56,6 +56,17 @@ public partial class Transit {
         }
     }
 
+    /// The origin moved (Origin.Move): the tubes move with the world.
+    void ShiftTubes(Vector3 d) {
+        var keys = new List<(int, int, int, int)>(tubes.Keys);
+        foreach (var k in keys) {
+            var (go, area) = tubes[k];
+            if (go) go.transform.position -= d;
+            area.position -= new Vector2(d.x, d.z); tubes[k] = (go, area);
+        }
+        for (int k = 0; k < asked.Count; k++) asked[k] -= d;
+    }
+
     /// Distance from p to the route between d0 and d1 (in the ground plane), and where along it.
     static (float dist, float d) Nearest(Route r, float d0, float d1, Vector3 p) {
         float bd = float.MaxValue, bt = d0;
@@ -80,6 +91,7 @@ public partial class Transit {
     /// The same tunnel seen from either direction's route (the two tracks run side by side): one key, from the
     /// portals rounded to 30 m, in either order.
     static (int, int, int, int) Key(Vector2 a, Vector2 b) {
+        a += Origin.Offset; b += Origin.Offset; // world metres: the key stays the same when the origin moves
         int ax = Mathf.RoundToInt(a.x / 30), az = Mathf.RoundToInt(a.y / 30), bx = Mathf.RoundToInt(b.x / 30), bz = Mathf.RoundToInt(b.y / 30);
         return (ax < bx || (ax == bx && az <= bz)) ? (ax, az, bx, bz) : (bx, bz, ax, az);
     }

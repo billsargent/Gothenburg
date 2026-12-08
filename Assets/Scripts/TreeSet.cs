@@ -26,6 +26,16 @@ public class TreeSet : MonoBehaviour {
     }
     readonly List<(int k, Vector3 p, float s)> all = new();
 
+    /// The origin moved (Origin.Move): the instance matrices are in Unity coordinates, so they move by -d.
+    /// The cards are a child mesh of the tile and move with it. Cells stay keyed by their old position, which
+    /// only groups them.
+    public void Shift(Vector3 d) {
+        foreach (var c in cells.Values) {
+            c.c -= d;
+            foreach (var l in c.m) if (l != null) for (int k = 0; k < l.Count; k++) { var m = l[k]; m.m03 -= d.x; m.m13 -= d.y; m.m23 -= d.z; l[k] = m; }
+        }
+    }
+
     // ---------------------------------------------------------------- distant cards
     static Material card; static readonly Vector4[] dims = new Vector4[7]; // width, height and the model's x offset, per kind
     /// The atlas: each model drawn once from the side, in a 4 x 2 grid of 512 px slots.

@@ -9,7 +9,7 @@ public class GbgTile {
     public const int Version = 4;
     public static readonly string[] RoadKinds = { "other", "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "pedestrian", "footway", "cycleway", "path", "steps", "track" };
     public static readonly string[] RailKinds = { "other", "tram", "rail", "light_rail", "subway", "narrow_gauge" };
-    public static readonly string[] AreaKinds = { "other", "water", "park", "grass", "wood", "residential", "commercial", "industrial", "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock" };
+    public static readonly string[] AreaKinds = { "other", "water", "park", "grass", "wood", "residential", "commercial", "industrial", "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock", "platform" };
     public static readonly string[] RoofKinds = { "flat", "gabled", "hipped", "pyramidal", "skillion", "dome", "mansard", "gambrel", "other" };
     public static readonly string[] StopKinds = { "other", "tram", "bus", "ferry", "rail" };
     public const int FBridge = 1, FTunnel = 2, FOneway = 4, FIndoor = 16, FRoundabout = 32, PIndoor = 1;
@@ -64,15 +64,27 @@ public class GbgTile {
         return wsum > 0 ? sum / wsum : Mathf.Lerp(Mathf.Lerp(h00, h10, fx), Mathf.Lerp(h01, h11, fx), fz);
     }
 
+    /// The origin moved by di, dj tiles (Origin.Move): this tile and all its points move with it.
+    public void Shift(int di, int dj) {
+        i -= di; j -= dj; var d = new Vector2(di * 512f, dj * 512f);
+        void L(Vector2[] p) { for (int k = 0; k < p.Length; k++) p[k] -= d; }
+        foreach (var x in roads) L(x.pts); foreach (var x in rails) L(x.pts);
+        foreach (var x in buildings) foreach (var ring in x.rings) L(ring);
+        foreach (var x in areas) foreach (var ring in x.rings) L(ring);
+        foreach (var x in stops) x.p -= d; foreach (var x in pois) x.p -= d;
+    }
+
     public static GbgTile Read(byte[] data) {
         using var r = new BinaryReader(new MemoryStream(data));
         if (Encoding.ASCII.GetString(r.ReadBytes(4)) != "GBGT") throw new IOException("not a tile");
         int ver = r.ReadUInt16(); if (ver != Version) throw new IOException("tile version " + ver);
-        var t = new GbgTile { i = r.ReadInt16(), j = r.ReadInt16() };
+        // into Unity coordinates (Origin): the tile and every point move by the origin's offset
+        var t = new GbgTile { i = r.ReadInt16() - Origin.Ti, j = r.ReadInt16() - Origin.Tj };
+        float ox = Origin.Offset.x, oz = Origin.Offset.y;
         var strings = new string[r.ReadUInt32()];
         for (int k = 0; k < strings.Length; k++) strings[k] = Encoding.UTF8.GetString(r.ReadBytes(r.ReadUInt16()));
         string S(int k) => k >= 0 ? strings[k] : null;
-        Vector2[] Line() { int n = r.ReadUInt16(); var p = new Vector2[n]; for (int k = 0; k < n; k++) p[k] = new Vector2(r.ReadSingle(), r.ReadSingle()); return p; }
+        Vector2[] Line() { int n = r.ReadUInt16(); var p = new Vector2[n]; for (int k = 0; k < n; k++) p[k] = new Vector2(r.ReadSingle() - ox, r.ReadSingle() - oz); return p; }
         List<Vector2[]> Poly() { int n = r.ReadUInt16(); var l = new List<Vector2[]>(n); for (int k = 0; k < n; k++) l.Add(Line()); return l; }
 
         uint c = r.ReadUInt32();
@@ -84,11 +96,11 @@ public class GbgTile {
         c = r.ReadUInt32();
         for (int k = 0; k < c; k++) t.areas.Add(new Area { kind = r.ReadByte(), name = S(r.ReadInt32()), rings = Poly() });
         c = r.ReadUInt32();
-        for (int k = 0; k < c; k++) t.stops.Add(new Stop { kind = r.ReadByte(), name = S(r.ReadInt32()), @ref = S(r.ReadInt32()), p = new Vector2(r.ReadSingle(), r.ReadSingle()), osmId = r.ReadInt64() });
+        for (int k = 0; k < c; k++) t.stops.Add(new Stop { kind = r.ReadByte(), name = S(r.ReadInt32()), @ref = S(r.ReadInt32()), p = new Vector2(r.ReadSingle() - ox, r.ReadSingle() - oz), osmId = r.ReadInt64() });
         t.hn = r.ReadUInt16(); t.heights = new float[t.hn * t.hn];
         for (int k = 0; k < t.heights.Length; k++) t.heights[k] = r.ReadInt16() / 100f;
         c = r.ReadUInt32();
-        for (int k = 0; k < c; k++) t.pois.Add(new Poi { kind = S(r.ReadInt32()), name = S(r.ReadInt32()), p = new Vector2(r.ReadSingle(), r.ReadSingle()), level = r.ReadSByte(), flags = r.ReadByte() });
+        for (int k = 0; k < c; k++) t.pois.Add(new Poi { kind = S(r.ReadInt32()), name = S(r.ReadInt32()), p = new Vector2(r.ReadSingle() - ox, r.ReadSingle() - oz), level = r.ReadSByte(), flags = r.ReadByte() });
         c = r.ReadUInt32();
         for (int k = 0; k < c; k++) {
             int cls = r.ReadByte(); int idx = (int)r.ReadUInt32(); float h0 = r.ReadSingle(), h1 = r.ReadSingle();

@@ -31,7 +31,7 @@ ROAD_KINDS = ["other", "motorway", "trunk", "primary", "secondary", "tertiary", 
               "path", "steps", "track"]
 RAIL_KINDS = ["other", "tram", "rail", "light_rail", "subway", "narrow_gauge"]
 AREA_KINDS = ["other", "water", "park", "grass", "wood", "residential", "commercial", "industrial",
-              "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock"]
+              "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock", "platform"]
 ROOF_KINDS = ["flat", "gabled", "hipped", "pyramidal", "skillion", "dome", "mansard", "gambrel", "other"]
 STOP_KINDS = ["other", "tram", "bus", "ferry", "rail"]
 

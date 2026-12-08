@@ -22,14 +22,15 @@ public static class Geo {
 
     static double n0, e0; static bool originSet;
     public static void SetOrigin(double lat, double lon) { (n0, e0) = ToSweref(lat, lon); originSet = true; }
-    /// WGS84 to world position (y = 0).
+    /// WGS84 to Unity position (y = 0), relative to the floating origin (Origin).
     public static Vector3 World(double lat, double lon) {
         if (!originSet) SetOrigin(57.70716, 11.96868);
-        var (n, e) = ToSweref(lat, lon); return new Vector3((float)(e - e0), 0, (float)(n - n0));
+        var (n, e) = ToSweref(lat, lon); return new Vector3((float)(e - e0 - Origin.Offset.x), 0, (float)(n - n0 - Origin.Offset.y));
     }
 
     // ---------------------------------------------------------------- small helpers
-    public static uint Hash(float x, float z) { unchecked { uint h = (uint)Mathf.RoundToInt(x * 10) * 73856093u ^ (uint)Mathf.RoundToInt(z * 10) * 19349663u; h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15; return h; } }
+    /// Hash of a place, from world (not Unity) coordinates so a tile looks the same whichever origin it is built under.
+    public static uint Hash(float x, float z) { x += Origin.Offset.x; z += Origin.Offset.y; unchecked { uint h = (uint)Mathf.RoundToInt(x * 10) * 73856093u ^ (uint)Mathf.RoundToInt(z * 10) * 19349663u; h ^= h >> 13; h *= 0x5bd1e995; h ^= h >> 15; return h; } }
     public static float Rand(uint h, int salt) { unchecked { uint x = h + (uint)salt * 0x9E3779B9u; x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16; return (x & 0xFFFFFF) / (float)0x1000000; } }
 
     public static float SignedArea(Vector2[] r) { float a = 0; for (int k = 0, m = r.Length - 1; k < r.Length; m = k++) a += r[m].x * r[k].y - r[k].x * r[m].y; return a * .5f; }

@@ -48,6 +48,12 @@ public class Traffic : MonoBehaviour {
     bool dirty = true;
 
     public void MarkDirty() => dirty = true;
+    bool stale; // a rebuild started before the origin moved: its result is in the old coordinates
+    /// The origin moved (Origin.Move): the cars and the road graph start again from the shifted tiles.
+    public void Shift() {
+        for (int i = cars.Count - 1; i >= 0; i--) Remove(i);
+        inJunction.Clear(); ClearHeads(); g = new Graph(); stale = pending != null; dirty = true;
+    }
 
     static float SpeedFor(string kind) => kind switch {
         "motorway" => 25, "trunk" => 20, "primary" => 14, "secondary" => 13, "tertiary" => 11,
@@ -275,6 +281,7 @@ public class Traffic : MonoBehaviour {
         }
         if (pending == null || !pending.IsCompleted) return;
         var done = pending; pending = null;
+        if (stale) { stale = false; dirty = true; return; }
         if (done.Exception != null) { Debug.LogException(done.Exception); return; }
         g = done.Result; inJunction.Clear(); ClearHeads();
         // cars keep going on the rebuilt graph where their road piece still exists; plans are made again

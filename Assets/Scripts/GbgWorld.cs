@@ -17,6 +17,8 @@ public class GbgWorld : MonoBehaviour {
     public IEnumerable<(Vector2 p, string kind)> TrafficControls() { foreach (var r in loaded.Values) foreach (var c in r.controls) yield return c; }
     public IEnumerable<Vector3> Lamps() { foreach (var r in loaded.Values) foreach (var l in r.lamps) yield return l; }
     public bool IsLoaded(Vector3 p) => loaded.ContainsKey(TileAt(p));
+    /// Whether the land at p is there to stand on: its tile is loaded, or there is no tile there at all.
+    public bool LandReady(Vector3 p) { var k = TileAt(p); return loaded.ContainsKey(k) || !entries.ContainsKey(k); }
     /// Tiles something needs before the player gets near (the far end of a tunnel ahead, which sets its depth):
     /// loaded first, whatever their distance, and kept until let go.
     readonly HashSet<(int, int)> wanted = new();
@@ -34,7 +36,11 @@ public class GbgWorld : MonoBehaviour {
         ("Järntorget", 57.69975, 11.95320, 250), ("Haga Nygata", 57.69845, 11.95790, 270), ("Lilla Bommen", 57.71120, 11.96590, 320),
         ("Lindholmspiren", 57.70590, 11.93820, 120), ("Götaplatsen", 57.69760, 11.97910, 340),
         ("Korsvägen", 57.69690, 11.98620, 120), ("Mölnlycke", 57.65890, 12.11650, 0),
+        ("Göteborg C", 57.70905, 11.97330, 0), ("Stockholm C", 59.33010, 18.05740, 180), // on keys - and =, by the train
     };
+    /// The key for place k: 1 to 9, 0, then - and =.
+    public static Key PlaceKey(int k) => k < 9 ? (Key)((int)Key.Digit1 + k) : k == 9 ? Key.Digit0 : k == 10 ? Key.Minus : Key.Equals;
+    public static string PlaceKeyName(int k) => k < 10 ? ((k + 1) % 10).ToString() : k == 10 ? "-" : "=";
 
     void Awake() { I = this; }
 
@@ -81,13 +87,43 @@ public class GbgWorld : MonoBehaviour {
         var pl = Places[Mathf.Clamp(k, 0, Places.Length - 1)]; var p = Geo.World(pl.lat, pl.lon);
         StartCoroutine(GoToRoutine(p, pl.face));
     }
+    bool teleporting;
     IEnumerator GoToRoutine(Vector3 p, float face) {
-        player.frozen = true;
+        player.frozen = true; teleporting = true;
+        // far away (Stockholm): move the origin there first, so the tiles are built near it
+        if (Mathf.Abs(p.x) > Origin.Far || Mathf.Abs(p.z) > Origin.Far) {
+            while (building.Count > 0) yield return null;
+            p -= MoveOrigin(Mathf.FloorToInt(p.x / TileBuilder.T), Mathf.FloorToInt(p.z / TileBuilder.T));
+        }
         yield return EnsureLoaded(p, 1);
         // the terrain collider can take a frame or two to be ready after a tile is built
         for (int k = 0; k < 30 && !Physics.Raycast(p + Vector3.up * 400, Vector3.down, 800); k++) yield return null;
         player.Teleport(FindGround(p), face);
-        player.frozen = false;
+        player.frozen = false; teleporting = false;
+    }
+
+    /// Move the floating origin (Origin) to the player once they are Origin.Far from it: everything in Unity
+    /// coordinates moves by whole tiles in this frame. Not while a tile is being built (it works in the old
+    /// coordinates across frames), during a teleport, or indoors (the rooms are built away from the street).
+    void Recentre() {
+        if (!Ready || building.Count > 0 || teleporting || player == null || player.indoors) return;
+        var pp = player.transform.position;
+        if (Mathf.Abs(pp.x) < Origin.Far && Mathf.Abs(pp.z) < Origin.Far) return;
+        MoveOrigin(Mathf.FloorToInt(pp.x / TileBuilder.T), Mathf.FloorToInt(pp.z / TileBuilder.T));
+    }
+    Vector3 MoveOrigin(int di, int dj) {
+        var d = Origin.Move(di, dj);
+        var moved = new List<KeyValuePair<(int, int), TileBuilder.Result>>(loaded); loaded.Clear();
+        foreach (var kv in moved) { kv.Value.Shift(d); loaded[(kv.Key.Item1 - di, kv.Key.Item2 - dj)] = kv.Value; }
+        entries.Clear(); foreach (var e in index.tiles) entries[(e.i - Origin.Ti, e.j - Origin.Tj)] = e;
+        var want = new List<(int, int)>(wanted); wanted.Clear(); foreach (var (i, j) in want) wanted.Add((i - di, j - dj));
+        Ground.Shift(di, dj);
+        player.Shift(d);
+        if (Transit.I != null) Transit.I.Shift(d);
+        if (traffic) traffic.Shift();
+        Physics.SyncTransforms();
+        Debug.Log($"origin moved by {di},{dj} tiles to {Origin.Offset.x:0},{Origin.Offset.y:0}");
+        return d;
     }
 
     /// Ground under p, nudged out of buildings so the walker never spawns inside one.
@@ -166,10 +202,11 @@ public class GbgWorld : MonoBehaviour {
     string street = ""; float streetAt; string boardStop; List<(string line, string to, string mode, int min, Vector2 at)> board; List<string> boardBay; float fps, fpsT; int frames;
     public string Street => street;
     void Update() {
+        Recentre();
         frames++; fpsT += Time.unscaledDeltaTime; if (fpsT > .5f) { fps = frames / fpsT; frames = 0; fpsT = 0; }
         var kb = Keyboard.current;
         if (Ready && !TitleScreen.Open && Controls.Down(Act.SkipTime) && Transit.I != null && !Transit.I.IsRiding) Transit.I.clock += 3600;
-        if (Ready && kb != null && !TitleScreen.Open) for (int k = 0; k < Places.Length && k < 10; k++) if (kb[k == 9 ? Key.Digit0 : (Key)((int)Key.Digit1 + k)].wasPressedThisFrame) GoTo(k);
+        if (Ready && kb != null && !TitleScreen.Open) for (int k = 0; k < Places.Length && k < 12; k++) if (kb[PlaceKey(k)].wasPressedThisFrame) GoTo(k);
         if (Time.time > streetAt && player) {
             streetAt = Time.time + .3f; var pp = player.transform.position; var c = new Vector2(pp.x, pp.z); float best = 30; string s = "";
             foreach (var r in loaded.Values) foreach (var (a, b, n) in r.named) { float d = Geo.SegDist(c, a, b); if (d < best) { best = d; s = n; } }
@@ -207,7 +244,7 @@ public class GbgWorld : MonoBehaviour {
         var p = player.transform.position;
         var inside = Interiors.I != null ? Interiors.I.Where : null;
         Shadowed(new Rect(24, 18, 900, 40), inside ?? (string.IsNullOrEmpty(street) ? "Göteborg" : street), big);
-        Shadowed(new Rect(26, 56, 900, 22), $"x {p.x:0} z {p.z:0}   tile {Mathf.FloorToInt(p.x / 512)},{Mathf.FloorToInt(p.z / 512)}   tiles {loaded.Count}{(Busy ? " (loading)" : "")}   {fps:0} fps{(player.Flying ? "   FLYING" : "")}   cars {(traffic ? traffic.Count : 0)}   {ClockText()}", small);
+        Shadowed(new Rect(26, 56, 900, 22), $"x {p.x + Origin.Offset.x:0} z {p.z + Origin.Offset.y:0}   tile {Mathf.FloorToInt(p.x / 512) + Origin.Ti},{Mathf.FloorToInt(p.z / 512) + Origin.Tj}   tiles {loaded.Count}{(Busy ? " (loading)" : "")}   {fps:0} fps{(player.Flying ? "   FLYING" : "")}   cars {(traffic ? traffic.Count : 0)}   {ClockText()}", small);
         var tr = Transit.I;
         if (tr != null && tr.RideInfo != "") Shadowed(new Rect(26, 84, 1200, 30), tr.RideInfo, small);
         var hint = Interiors.I != null && Interiors.I.Hint != "" ? Interiors.I.Hint : tr != null ? tr.Hint : "";
@@ -227,7 +264,7 @@ public class GbgWorld : MonoBehaviour {
             }
         }
         var help = "WASD move · Shift run · Space jump · V fly · E board/leave tram or bus, enter shops · click to look · T +1 hour · Y weather · Esc menu · ";
-        for (int k = 0; k < Places.Length; k++) help += $"{(k + 1) % 10} {Places[k].name}  ";
+        for (int k = 0; k < Places.Length; k++) help += $"{PlaceKeyName(k)} {Places[k].name}  ";
         Shadowed(new Rect(26, Screen.height - 30, Screen.width - 420, 24), help, small);
         Shadowed(new Rect(Screen.width - 390, Screen.height - 30, 380, 24), "Kartdata © OpenStreetMap-bidragsgivare, ODbL", small);
     }

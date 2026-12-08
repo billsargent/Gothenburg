@@ -13,7 +13,7 @@ from collections import defaultdict
 import osmium
 
 import gbgtile as G
-from config import CENTER_BBOX, CORRIDORS, KOMMUN_BBOX, KOMMUN_RELATION, ORIGIN_LATLON, OUT_DIR, RAW_DIR, TILE
+from config import LONG_RAIL, CENTER_BBOX, CORRIDORS, KOMMUN_BBOX, KOMMUN_RELATION, ORIGIN_LATLON, OUT_DIR, RAW_DIR, TILE
 from sweref import to_sweref
 
 N0, E0 = to_sweref(*ORIGIN_LATLON)
@@ -88,7 +88,45 @@ def rail_of(tags):
     return dict(kind=G.RAIL_KINDS.index(rw), flags=flags, layer=layer(tags), name=tags.get("name"))
 
 
+def train_platform(tags):
+    """A railway platform for trains (not a tram or bus stop's platform, which stays at street level)."""
+    if tags.get("highway") == "platform" or tags.get("disused:railway") or tags.get("abandoned:railway"):
+        return False
+    if tags.get("train") != "yes" and ("yes" in (tags.get("tram"), tags.get("bus"), tags.get("light_rail"))):
+        return False
+    return tags.get("railway") == "platform" or (tags.get("public_transport") == "platform" and tags.get("train") == "yes")
+
+
+def buffer_line(pts, half):
+    """A polyline widened to a closed ring, half a width either side (mitred, capped square)."""
+    if len(pts) < 2:
+        return []
+    left, right = [], []
+    for k, (x, z) in enumerate(pts):
+        dirs = []
+        if k > 0:
+            dirs.append((x - pts[k - 1][0], z - pts[k - 1][1]))
+        if k + 1 < len(pts):
+            dirs.append((pts[k + 1][0] - x, pts[k + 1][1] - z))
+        nx = nz = 0.0
+        for dx, dz in dirs:
+            l = math.hypot(dx, dz) or 1
+            nx, nz = nx - dz / l, nz + dx / l
+        l = math.hypot(nx, nz) or 1
+        nx, nz = nx / l, nz / l
+        # mitre: keep the edge half a width from both segments, up to twice that at sharp bends
+        if len(dirs) == 2:
+            dx, dz = dirs[0]; l0 = math.hypot(dx, dz) or 1
+            cos = max(0.5, abs(nx * -dz / l0 + nz * dx / l0))
+            nx, nz = nx / cos, nz / cos
+        left.append((x + nx * half, z + nz * half))
+        right.append((x - nx * half, z - nz * half))
+    return left + right[::-1]
+
+
 def area_kind(tags):
+    if train_platform(tags):
+        return "platform"
     nat, lu, le = tags.get("natural"), tags.get("landuse"), tags.get("leisure")
     if nat == "water" or tags.get("waterway") in ("riverbank", "dock") or lu in ("basin", "reservoir") \
             or tags.get("water"):
@@ -375,12 +413,28 @@ def main():
     ap.add_argument("--out", default=OUT_DIR)
     ap.add_argument("--no-corridors", action="store_true", help="only the bbox, not config.CORRIDORS")
     ap.add_argument("--kommun", action="store_true", help="every tile touching Göteborg municipality (not --bbox)")
+    ap.add_argument("--rail", action="store_true",
+                    help="only the strip along config.LONG_RAIL (rail.py, extract.py first): adds those tiles, keeps the rest")
     a = ap.parse_args()
+    existing = {}
+    if a.rail:
+        import rail
+        line = rail.load()
+        if a.src == ap.get_default("src"):
+            a.src = os.path.join(RAW_DIR, f"rail-{LONG_RAIL}.osm.pbf")
+        lats, lons = [p[0] for p in line["pts"]], [p[1] for p in line["pts"]]
+        a.bbox = f"{min(lats) - .03},{min(lons) - .05},{max(lats) + .03},{max(lons) + .05}"
+        a.no_corridors = True
+        with open(os.path.join(a.out, "index.json"), encoding="utf-8") as f:
+            existing = {(e["i"], e["j"]): e for e in json.load(f)["tiles"]}
     if a.kommun:
         a.bbox = ",".join(map(str, KOMMUN_BBOX))
     s, w, n, e = (float(v) for v in a.bbox.split(","))
 
-    if a.kommun:
+    if a.rail:
+        wanted = rail.strip_tiles() - set(existing)
+        print(f"rail strip: {len(wanted)} new tiles beside {len(existing)} on disk")
+    elif a.kommun:
         wanted = kommun_tiles(a.src, KOMMUN_RELATION)
     else:
         corners = [xz(la, lo) for la in (s, n) for lo in (w, e)]
@@ -413,6 +467,26 @@ def main():
     stats = defaultdict(int)
     fp = osmium.FileProcessor(a.src).with_locations("flex_mem").with_areas() \
         .with_filter(osmium.filter.EmptyTagFilter())
+    def add_area(kind, tags, rings):
+        """An area cut to the tiles it covers."""
+        xs = [p[0] for p in rings[0]]
+        zs = [p[1] for p in rings[0]]
+        for i in range(math.floor(min(xs) / TILE), math.floor(max(xs) / TILE) + 1):
+            for j in range(math.floor(min(zs) / TILE), math.floor(max(zs) / TILE) + 1):
+                t = T((i, j))
+                if not t:
+                    continue
+                box = (i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
+                clipped = [clip_ring(r, *box) for r in rings]
+                if len(clipped[0]) < 3:
+                    continue
+                t.areas.append(dict(kind=kind, name=tags.get("name"),
+                                    rings=[r2(r) for r in clipped if len(r) >= 3]))
+                if a.rail and G.AREA_KINDS[kind] == "water":  # the whole shore, for the area's one water level (strip.py)
+                    ring = rings[0]
+                    t.areas[-1]["shore"] = ring[::max(1, len(ring) // 200)]
+                stats["areas"] += 1
+
     for o in fp:
         tags = dict(o.tags)
         if o.is_node():
@@ -460,6 +534,16 @@ def main():
                         t.pois.append(dict(kind=kind, name="", level=0, x=x, z=z, flags=0))
                     d += 9
                 carry = d - L
+        elif o.is_way() and train_platform(tags) and o.nodes[0].ref != o.nodes[-1].ref:
+            # a platform mapped as a line (its edge or middle): widened to a slab. Closed ones come as areas.
+            try:
+                pts = [xz(nd.lat, nd.lon) for nd in o.nodes]
+            except osmium.InvalidLocationError:
+                continue
+            w = num(tags.get("width")) or 6.0
+            ring = buffer_line(pts, min(max(w, 2.0), 15.0) / 2)
+            if len(ring) >= 4:
+                add_area(G.AREA_KINDS.index("platform"), tags, [ring])
         elif o.is_way():
             road, rail = road_of(tags), rail_of(tags)
             if not road and not rail:
@@ -526,22 +610,8 @@ def main():
             else:
                 kind = G.AREA_KINDS.index(ak)
                 for rings in polys:
-                    if not rings:
-                        continue
-                    xs = [p[0] for p in rings[0]]
-                    zs = [p[1] for p in rings[0]]
-                    for i in range(math.floor(min(xs) / TILE), math.floor(max(xs) / TILE) + 1):
-                        for j in range(math.floor(min(zs) / TILE), math.floor(max(zs) / TILE) + 1):
-                            t = T((i, j))
-                            if not t:
-                                continue
-                            box = (i * TILE, j * TILE, (i + 1) * TILE, (j + 1) * TILE)
-                            clipped = [clip_ring(r, *box) for r in rings]
-                            if len(clipped[0]) < 3:
-                                continue
-                            t.areas.append(dict(kind=kind, name=tags.get("name"),
-                                                rings=[r2(r) for r in clipped if len(r) >= 3]))
-                            stats["areas"] += 1
+                    if rings:
+                        add_area(kind, tags, rings)
 
     # businesses inside a mall's outline are indoor shops: Unity puts them along the mall's corridors
     for t in tiles.values():
@@ -553,18 +623,22 @@ def main():
                 q["flags"] |= G.P_INDOOR
 
     # heights: a 65 x 65 grid per tile from the elevation model (heights.py)
-    from heights import tile_heights
-    tile_heights(tiles, TILE, G.HN, G.AREA_KINDS.index("water"))
+    if a.rail:
+        import strip
+        strip.heights(tiles, TILE, G.HN, G.AREA_KINDS.index("water"), [xz(*p) for p in line["pts"]], a.out, skip=set(existing))
+    else:
+        from heights import tile_heights
+        tile_heights(tiles, TILE, G.HN, G.AREA_KINDS.index("water"))
 
     os.makedirs(a.out, exist_ok=True)
     keep = {f"t_{k[0]}_{k[1]}.bin" for k, v in tiles.items() if v}
-    for old in os.listdir(a.out):
+    for old in ([] if a.rail else os.listdir(a.out)):  # --rail adds tiles and keeps the others
         if old.startswith("t_") and old.endswith(".bin"):
             os.remove(os.path.join(a.out, old))
             # a tile written again keeps its .meta (Unity would otherwise give it a new GUID)
             if old not in keep and os.path.exists(os.path.join(a.out, old + ".meta")):
                 os.remove(os.path.join(a.out, old + ".meta"))
-    index = []
+    index = [e for k, e in sorted(existing.items()) if k not in tiles or not tiles[k]]
     for key, t in sorted((k, v) for k, v in tiles.items() if v):
         name = f"t_{key[0]}_{key[1]}.bin"
         G.write(os.path.join(a.out, name), t)

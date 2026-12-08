@@ -6,14 +6,31 @@ using UnityEngine;
 public partial class Transit {
     partial class Vehicle {
         public GameObject[][] seat;            // per section, per seat: the person sitting there, or null
-        public List<GameObject> waiting = new(); public int waitStop = -1, swapStop = -1;
+        public List<GameObject> waiting = new(); public int waitStop = -1, swapStop = -1; public float nextPax;
     }
 
-    class Mover { public GameObject go; public Vector3 to; public float speed, dieAt; public System.Action arrive; }
+    class Mover { public GameObject go; public Vector3 to; public float speed, dieAt, y = float.NaN; public System.Action arrive; }
     readonly List<Mover> movers = new();
 
-    Vector3[] SeatsOf(Route r) => r.mode == "tram" ? VehicleMeshes.TramSeats : VehicleMeshes.BusSeats;
-    float WidthOf(Route r) => r.mode == "tram" ? 2.65f : 2.55f;
+    /// The origin moved (Origin.Move): routes, bus bays, shown vehicles and the people walking move with it.
+    public void Shift(Vector3 d) {
+        var d2 = new Vector2(d.x, d.z);
+        foreach (var r in routes) { for (int k = 0; k < r.pts.Length; k++) r.pts[k] -= d2; r.bounds.position -= d2; }
+        foreach (var b in Bays) {
+            b.p -= d2;
+            foreach (var a in new[] { b.inner, b.outer, b.road }) if (a != null) for (int k = 0; k < a.Length; k++) a[k] -= d2;
+        }
+        foreach (var v in live.Values) {
+            v.root.transform.position -= d;
+            foreach (var w in v.waiting) if (w) w.transform.position -= d;
+        }
+        foreach (var m in movers) { if (m.go) m.go.transform.position -= d; m.to -= d; m.y -= d.y; }
+        for (int q = 0; q < rideAsk.Count; q++) rideAsk[q] -= d;
+        ShiftTubes(d);
+    }
+
+    Vector3[] SeatsOf(Route r) => r.train ? VehicleMeshes.TrainSeats : r.mode == "tram" ? VehicleMeshes.TramSeats : VehicleMeshes.BusSeats;
+    float WidthOf(Route r) => r.train ? VehicleMeshes.TrainW : r.mode == "tram" ? 2.65f : 2.55f;
 
     static GameObject PersonGo(bool seated, int variant, Transform parent) {
         variant = ((variant % VehicleMeshes.PersonVariants) + VehicleMeshes.PersonVariants) % VehicleMeshes.PersonVariants;
@@ -23,7 +40,7 @@ public partial class Transit {
     }
 
     /// Whether a seat is the one the player takes when riding (seated by a window at the front, left).
-    static bool PlayerSeat(Vehicle v, int part, Vector3 s) => part == 0 && s.x < 0 && Mathf.Abs(s.z - (v.r.mode == "tram" ? .35f : .5f)) < .5f;
+    static bool PlayerSeat(Vehicle v, int part, Vector3 s) => part == 0 && s.x < 0 && Mathf.Abs(s.z - (v.r.mode == "bus" ? .5f : .35f)) < .5f;
 
     void SitDown(Vehicle v, int part, int si, int variant) {
         var s = SeatsOf(v.r)[si];
@@ -38,6 +55,7 @@ public partial class Transit {
             v.seat = new GameObject[v.parts.Length][];
             uint h = (uint)((r.line ?? "").GetHashCode() * 31 + v.k * 7919);
             float full = .25f + .35f * Geo.Rand(h, 1);
+            if (r.train && v.d <= r.stopD[0] + 1) full = .04f; // a train standing at its first station fills up there
             for (int p = 0; p < v.parts.Length; p++) {
                 v.seat[p] = new GameObject[seats.Length];
                 for (int si = 0; si < seats.Length; si++)
@@ -53,9 +71,9 @@ public partial class Transit {
             float len = Mathf.Min(r.sections * (r.sectionLen + .35f) - 2, 14), w = WidthOf(r);
             for (int q = 0; q < n; q++) {
                 float u = 1 + Geo.Rand(h, 10 + q) * len, d = r.stopD[next] - u;
-                var p = Surface(At(r, d)); var f = At(r, d + 1) - At(r, d - 1); f.y = 0; f.Normalize();
+                var p = Surface(At(r, d), OnBridge(r, d)); var f = At(r, d + 1) - At(r, d - 1); f.y = 0; f.Normalize();
                 var right = new Vector3(f.z, 0, -f.x);
-                var at = p + right * (w * .5f + 1.1f + Geo.Rand(h, 20 + q) * 1.6f); at = GbgWorld.FindGround(at);
+                var at = p + right * (w * .5f + 1.1f + Geo.Rand(h, 20 + q) * 1.6f); at = r.train ? Surface(new Vector3(at.x, p.y, at.z), false) : GbgWorld.FindGround(at);
                 var go = PersonGo(false, (int)(h >> 4) + q * 11, transform); go.transform.position = at;
                 go.transform.rotation = Quaternion.LookRotation(-right + f * (Geo.Rand(h, 30 + q) - .5f));
                 v.waiting.Add(go);
@@ -71,8 +89,9 @@ public partial class Transit {
                     if (v.seat[p][si] == null || Geo.Rand(h + (uint)(p * 53 + si), 2) > off) continue;
                     Destroy(v.seat[p][si]); v.seat[p][si] = null;
                     var part = v.parts[p]; var door = part.TransformPoint(new Vector3(WidthOf(r) * .5f + .3f, 0, seats[si].z));
-                    var go = PersonGo(false, (int)h + si, transform); go.transform.position = GbgWorld.FindGround(door);
-                    var away = GbgWorld.FindGround(door + part.right * (4 + Geo.Rand(h, 3 + si) * 4) + part.forward * (Geo.Rand(h, 40 + si) - .5f) * 8);
+                    var go = PersonGo(false, (int)h + si, transform); go.transform.position = r.train ? Beside(part, door) : GbgWorld.FindGround(door);
+                    var aw = door + part.right * (4 + Geo.Rand(h, 3 + si) * 4) + part.forward * (Geo.Rand(h, 40 + si) - .5f) * 8;
+                    var away = r.train ? Beside(part, aw) : GbgWorld.FindGround(aw);
                     movers.Add(new Mover { go = go, to = away, speed = 1.3f, dieAt = Time.time + 12 });
                 }
             if (s == v.waitStop) {
@@ -95,8 +114,70 @@ public partial class Transit {
                 v.waiting.Clear(); v.waitStop = -1;
             }
         }
+        if (r.train) TrainEnds(v, seats);
         // passed the stop without standing there (time skipped ahead): the waiting people go
         if (v.waitStop >= 0 && v.doneStop >= v.waitStop && v.dwellStop != v.waitStop) { ClearWaiting(v); v.waitStop = -1; }
+    }
+
+    /// A train at its first station: people keep coming along the platform to the doors and sitting down until just
+    /// before it leaves. At its last station: everyone gets off, a few each second, and walks away along the platform.
+    /// The ground beside a train at p: the terrain at the track's level (FindGround from high above found the street
+    /// decks over the tracks at Stockholm C, and people got off into the air).
+    /// Near the train's own level only: at Stockholm C the line runs in tunnel under the station decks, the terrain far
+    /// above it. With no ground there, at the train's level (a platform).
+    static Vector3 Beside(Transform part, Vector3 p) {
+        float y = part.position.y;
+        int n = Physics.RaycastNonAlloc(new Vector3(p.x, y + 2, p.z), Vector3.down, besideHits, 5);
+        float best = float.NegativeInfinity; // the ground or a platform, never a station roof or a bridge deck
+        for (int i = 0; i < n; i++) {
+            var h = besideHits[i]; if (!(h.collider is TerrainCollider || h.collider.name == "platforms")) continue;
+            if (h.point.y > best) best = h.point.y;
+        }
+        return new Vector3(p.x, float.IsNegativeInfinity(best) ? y : best, p.z);
+    }
+    static readonly RaycastHit[] besideHits = new RaycastHit[12];
+
+    void TrainEnds(Vehicle v, Vector3[] seats) {
+        var r = v.r; int at = AtStop(v), n = r.stopD.Length;
+        if (at != 0 && at != n - 1 || Time.time < v.nextPax || v.parts.Length == 0) return;
+        uint h = (uint)(v.k * 7349 + Time.frameCount * 31);
+        int p = (int)(Geo.Rand(h, 1) * v.parts.Length * .999f); var part = v.parts[p];
+        float side = VehicleMeshes.TrainW * .5f;
+        if (at == 0) {
+            if (clock > Departure(r, v.k) + r.depart[0] - 25) return;
+            v.nextPax = Time.time + .6f + Geo.Rand(h, 2) * 2.4f;
+            float dz = (Geo.Rand(h, 3) < .5f ? 1 : -1) * VehicleMeshes.TrainL * .3f;
+            var door = part.TransformPoint(new Vector3(side + .3f, 0, dz));
+            var from = Beside(part, door + part.right * (2.5f + Geo.Rand(h, 4) * 4) + part.forward * (Geo.Rand(h, 5) - .5f) * 24);
+            var go = PersonGo(false, (int)(h >> 3), transform); go.transform.position = from;
+            var veh = v; int seed = (int)(h >> 5);
+            movers.Add(new Mover { go = go, to = Beside(part, door), speed = 1.35f, dieAt = Time.time + 25, arrive = () => {
+                if (veh.seat == null || p >= veh.seat.Length) return;
+                var free = new List<int>(); for (int si = 0; si < seats.Length; si++) if (veh.seat[p][si] == null && !PlayerSeat(veh, p, seats[si])) free.Add(si);
+                if (free.Count > 0) SitDown(veh, p, free[Mathf.Abs(seed) % free.Count], seed);
+            } });
+        } else {
+            v.nextPax = Time.time + .25f + Geo.Rand(h, 2) * .4f;
+            if (v.seat == null) return;
+            for (int q = 0; q < v.parts.Length; q++) {
+                int pp = (p + q) % v.parts.Length; int si = System.Array.FindIndex(v.seat[pp], x => x != null); if (si < 0) continue;
+                Destroy(v.seat[pp][si]); v.seat[pp][si] = null; part = v.parts[pp];
+                var door = part.TransformPoint(new Vector3(side + .3f, 0, seats[si].z > 0 ? VehicleMeshes.TrainL * .3f : -VehicleMeshes.TrainL * .3f));
+                var go = PersonGo(false, (int)h + si, transform); go.transform.position = Beside(part, door);
+                var away = Beside(part, door + part.right * (3 + Geo.Rand(h, 3) * 3) - part.forward * (10 + Geo.Rand(h, 4) * 30));
+                movers.Add(new Mover { go = go, to = away, speed = 1.35f, dieAt = Time.time + 30 });
+                break;
+            }
+        }
+    }
+
+    /// While riding a train: the tiles along the next 2.5 km of track, wanted ahead of the player so they are built
+    /// before the train gets there.
+    readonly List<Vector3> rideAsk = new(); float rideAskAt;
+    void AskAhead(Route r, float d) {
+        if (Time.time < rideAskAt) return; rideAskAt = Time.time + .5f;
+        var w = GbgWorld.I; foreach (var q in rideAsk) w.Want(q, false); rideAsk.Clear();
+        for (float x = 0; x < 2500; x += 150) { var q = At(r, d + x); rideAsk.Add(q); w.Want(q); }
     }
 
     void ClearWaiting(Vehicle v) { foreach (var go in v.waiting) if (go) Destroy(go); v.waiting.Clear(); }
@@ -113,8 +194,11 @@ public partial class Transit {
             if (!done) {
                 var step = flat.normalized * Mathf.Min(flat.magnitude, m.speed * dt);
                 m.go.transform.rotation = Quaternion.LookRotation(flat);
-                var np = p + step; np.y = Mathf.Lerp(p.y, to.y, Mathf.Clamp01(step.magnitude / Mathf.Max(flat.magnitude, .01f)));
-                np.y += Mathf.Abs(Mathf.Sin(Time.time * 9 + q)) * .03f - (q % 2) * 0; // a slight bob in the step
+                // height without the bob kept apart: added to the last frame's height, the bob lifted people a few
+                // centimetres a frame, metres into the air on a long walk
+                if (float.IsNaN(m.y)) m.y = p.y;
+                m.y = Mathf.Lerp(m.y, to.y, Mathf.Clamp01(step.magnitude / Mathf.Max(flat.magnitude, .01f)));
+                var np = p + step; np.y = m.y + Mathf.Abs(Mathf.Sin(Time.time * 9 + q)) * .03f; // a slight bob in the step
                 m.go.transform.position = np;
                 continue;
             }
