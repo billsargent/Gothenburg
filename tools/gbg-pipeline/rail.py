@@ -112,7 +112,9 @@ def strip_tiles(rel=LONG_RAIL):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--src", default=os.path.join(RAW_DIR, "sweden-latest.osm.pbf"))
+    # the strip extract (extract.py) when there is one: it holds every relation along the line, both directions
+    strip = os.path.join(RAW_DIR, f"rail-{LONG_RAIL}.osm.pbf")
+    ap.add_argument("--src", default=strip if os.path.exists(strip) else os.path.join(RAW_DIR, "sweden-latest.osm.pbf"))
     ap.add_argument("--rel", type=int, default=LONG_RAIL)
     a = ap.parse_args()
     rel, way_ids, ways, flags, stop_ids, nodes = read(a.src, a.rel)
