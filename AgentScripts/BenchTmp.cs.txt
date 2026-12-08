@@ -22,39 +22,15 @@ public class BenchTmp : MonoBehaviour {
         yield return Shot("start_brunnsparken");
         var tf = Object.FindFirstObjectByType<Traffic>();
         tr.clock = 12 * 3600; Weather.I.kind = Weather.Kind.Clear; Weather.I.chosen = true; Weather.I.Snap();
-        // #15: the big junctions with arrows, a zebra with the player on it, a pedestrian light
-        foreach (var (tag, x, z, yaw, up, down) in new[] { ("korsvagen_above", 998f, -1196f, 0f, 45f, 40f), ("jarntorget_above", -992f, -731f, 90f, 40f, 40f) }) {
-            yield return View(w, tag, x, z, yaw, up, down);
-            log.WriteLine($"{tag}: {tf.Stats()}; transit holding {tr.Holding()}");
+        // #31, #28: ride a tram through the centre's lights in real time, watching for jumps and timing each stop
+        yield return RideWatch(w, tr, v => v.mode == "tram", 240, "ride_tram");
+        // #28: vehicles overlapping each other at Brunnsparken and Korsvägen over a minute
+        foreach (var (tag, x, z) in new[] { ("brunnsparken", 0f, 0f), ("korsvagen", 998f, -1196f) }) {
+            yield return View(w, tag + "_above", x, z, 0f, 50f, 70f);
+            int worst = 0, inside = 0; for (int k = 0; k < 30; k++) { yield return new WaitForSeconds(2); worst = Mathf.Max(worst, Overlaps(tr)); inside = Mathf.Max(inside, CarsInTransit(tr, tf)); }
+            log.WriteLine($"{tag}: most overlapping vehicle pairs at once {worst}, most cars inside a tram or bus {inside}; transit holding {tr.Holding()}");
+            yield return View(w, tag + "_above2", x, z, 0f, 50f, 70f);
         }
-        yield return View(w, "korsvagen_ground", 998f, -1196f, 0f, 1.7f, 0f);
-        yield return Signal(w, "korsvagen_signal");
-        log.WriteLine($"korsvagen after: {tf.Stats()}; transit holding {tr.Holding()}");
-        // stand on a zebra crossing and look along the road
-        w.player.frozen = false; w.player.Teleport(new Vector3(-12, Ground.Land(-12, -137) + 1, -137), 0);
-        { float t0 = Time.time; while ((w.Busy) && Time.time - t0 < 30) yield return null; }
-        for (int k = 0; k < 4; k++) {
-            yield return new WaitForSeconds(8);
-            var pp = w.player.transform.position; int still = 0, near = 0;
-            foreach (var r in Object.FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None)) if (r.name.StartsWith("car ")) { float d = (r.transform.position - pp).magnitude; if (d < 25) { near++; } }
-            log.WriteLine($"zebra t{k}: cars within 25 m {near}; {tf.Stats()}");
-        }
-        w.player.frozen = true; w.player.Teleport(new Vector3(-12, Ground.Land(-12, -137) + 1, -137), 0);
-        w.player.cam.transform.localRotation = Quaternion.Euler(12, 0, 0); yield return Shot("zebra_n");
-        w.player.cam.transform.localRotation = Quaternion.Euler(12, 180, 0); yield return Shot("zebra_s");
-        w.player.cam.transform.localRotation = Quaternion.identity; w.player.frozen = false;
-        yield return View(w, "pedlight_above", 146f, 169f, 0f, 30f, 45f);
-        // #16: bus bays inside the inner city and on Hisingen, with their poles and shelters
-        foreach (var (tag, x, z, yaw, up, down) in new[] { ("bay_utlandagatan", 1085f, -1950f, 1f, 9f, 22f), ("bay_gasverket", 977f, 1302f, 65f, 9f, 22f), ("bay_helenevik", 5046f, -4408f, 178f, 9f, 22f) })
-            yield return View(w, tag, x, z, yaw, up, down);
-        // #7: the Mölnlycke rail bridge and the tram viaduct by Centralen
-        yield return View(w, "rail_molnlycke", 8720f, -5990f, 25f, 4f, 2f);
-        yield return View(w, "tram_viaduct", 130f, 700f, 270f, 6f, 4f);
-        // traffic over a minute at Järntorget: lane changes, passes, vehicles held at lights
-        yield return View(w, "jarntorget_ground", -992f, -731f, 90f, 1.7f, 0f);
-        yield return Signal(w, "jarntorget_arrows");
-        for (int k = 0; k < 9; k++) { yield return new WaitForSeconds(10); log.WriteLine($"jarntorget t{k}: {HeadTest(tf, w.player.transform.position)}; transit holding {tr.Holding()}, held frames {tr.HeldFrames}\n{Probe(tr, tf)}"); }
-        yield return Shot("jarntorget_ground2");
         log.WriteLine("perf " + string.Join(", ", TileBuilder.Slowest.Select(kv => $"{kv.Key} {kv.Value:0}")));
         log.WriteLine("done"); log.Close();
         Application.Quit();
@@ -92,6 +68,54 @@ public class BenchTmp : MonoBehaviour {
         tr.GetOff(); yield return new WaitForSeconds(3);
         yield return Shot(tag + "_off");
         log.WriteLine($"{tag}: off at {w.player.transform.position}, ground {Ground.At(w.player.transform.position.x, w.player.transform.position.z):0.0}");
+    }
+
+    // fronts of two live vehicles heading the same way closer than a section's length
+    static int Overlaps(Transit tr) {
+        var vs = tr.Live().ToList(); int n = 0;
+        var tfs = tr.GetComponentsInChildren<Transform>().Where(t => t.parent == tr.transform).ToList();
+        for (int a = 0; a < vs.Count; a++) for (int b = a + 1; b < vs.Count; b++) if ((vs[a].pos - vs[b].pos).sqrMagnitude < 6 * 6) n++;
+        return n;
+    }
+
+    // tram or bus sections with a car's centre inside them
+    int CarsInTransit(Transit tr, Traffic tf) {
+        var cars = (System.Collections.IList)typeof(Traffic).GetField("cars", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(tf);
+        var parts = tr.GetComponentsInChildren<Transform>().Where(t => t.parent != null && t.parent.parent == tr.transform && (t.parent.name.StartsWith("tram") || t.parent.name.StartsWith("bus"))).ToList(); int n = 0;
+        foreach (var c in cars) {
+            var p = (Vector3)c.GetType().GetField("pos").GetValue(c);
+            foreach (var t in parts) { var rel = t.position - p; if (Mathf.Abs(Vector3.Dot(rel, t.forward)) < 6 && Mathf.Abs(Vector3.Dot(rel, t.right)) < 1.6f && Mathf.Abs(rel.y) < 3) {
+                    n++; var cf = (Vector3)c.GetType().GetField("fwd").GetValue(c); float cv = (float)c.GetType().GetField("v").GetValue(c);
+                    log.WriteLine($"   car in {t.parent.name} at {p.x:0},{p.z:0}: angle {Vector3.Angle(cf, t.forward):0}, car speed {cv:0.0}, car {Vector3.Dot(-rel, t.forward):0.0} m along, {Vector3.Dot(-rel, t.right):0.0} m to the side");
+                    break;
+                } }
+        }
+        return n;
+    }
+
+    IEnumerator RideWatch(GbgWorld w, Transit tr, System.Func<(string mode, string line, string dest, Vector3 pos, int atStop), bool> want, float seconds, string tag) {
+        float t0 = Time.time; bool boarded = false;
+        while (Time.time - t0 < 120 && !boarded) {
+            var p = w.player.transform.position;
+            foreach (var v in tr.Live().ToList()) {
+                if (!want(v) || v.atStop < 0 || (v.pos - p).magnitude > 400) continue;
+                w.player.Teleport(GbgWorld.FindGround(v.pos + new Vector3(2.5f, 0, 0)), 0); yield return null; yield return null;
+                boarded = tr.TryBoard(); log.WriteLine($"{tag}: boarded {boarded} {v.mode} {v.line} to {v.dest}"); break;
+            }
+            yield return null;
+        }
+        if (!boarded) { log.WriteLine($"{tag}: none boarded"); yield break; }
+        var last = w.player.transform.position; float maxV = 0, r0 = Time.time, stopT = -1; int jumps = 0, held = tr.HeldFrames, shot = 0; string stop = null;
+        while (tr.IsRiding && Time.time - r0 < seconds) {
+            yield return null;
+            var p = w.player.transform.position; float sp = (p - last).magnitude / Mathf.Max(Time.deltaTime, 1e-4f); last = p;
+            maxV = Mathf.Max(maxV, sp); if (sp > 22) { jumps++; log.WriteLine($"{tag}: jump {sp:0} m/s at {p.x:0},{p.z:0} t={Time.time - r0:0}"); }
+            string info = tr.RideInfo; string at = info.Contains("Hållplats: ") ? info.Substring(info.IndexOf("Hållplats: ") + 11) : null;
+            if (at != stop) { if (stop != null) log.WriteLine($"{tag}: stood at {stop} {Time.time - stopT:0} s"); stop = at; stopT = Time.time; }
+            if (shot < 3 && Time.time - r0 > 60 * (shot + 1)) { yield return Shot($"{tag}_{shot++}"); last = w.player.transform.position; }
+        }
+        log.WriteLine($"{tag}: {Time.time - r0:0} s, top speed {maxV:0.0} m/s, jumps {jumps}, frames held at red {tr.HeldFrames - held}, '{tr.RideInfo}'");
+        tr.GetOff(); yield return new WaitForSeconds(2);
     }
 
     IEnumerator View(GbgWorld w, string name, float x, float z, float yaw, float up, float down) {
