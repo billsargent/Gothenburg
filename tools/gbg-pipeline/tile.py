@@ -47,6 +47,10 @@ def layer(tags):
 
 def road_of(tags):
     hw = tags.get("highway")
+    # roads being rebuilt keep their kind: buses and trams are already routed over them in OSM, and around
+    # Hisingsbron and Bergslagsgatan the new streets are in use or open this winter
+    if hw == "construction" and ROAD_ALIAS.get(tags.get("construction"), tags.get("construction")) in G.ROAD_KINDS[1:10]:
+        hw = tags.get("construction")
     if not hw or hw in SKIP_HIGHWAY or tags.get("area") == "yes":
         return None
     kind = ROAD_ALIAS.get(hw, hw)
@@ -57,7 +61,7 @@ def road_of(tags):
         or ROAD_WIDTH[kind]
     flags = (G.F_BRIDGE if tags.get("bridge", "no") != "no" else 0) \
         | (G.F_TUNNEL if tags.get("tunnel", "no") not in ("no", "building_passage") else 0) \
-        | (G.F_ONEWAY if tags.get("oneway") in ("yes", "1", "-1") or hw in ("motorway", "motorway_link") else 0)
+        | (G.F_ONEWAY if tags.get("oneway") in ("yes", "1", "-1") or hw in ("motorway", "motorway_link") else 0)         | (G.F_INDOOR if hw == "corridor" or tags.get("indoor", "no") != "no" or tags.get("covered") == "yes" else 0)
     return dict(kind=G.ROAD_KINDS.index(kind), flags=flags, layer=layer(tags), lanes=min(lanes, 255),
                 width=float(width), name=tags.get("name") or tags.get("ref"))
 
@@ -115,8 +119,19 @@ ROOF_ALIAS = {"gable": "gabled", "hip": "hipped", "half-hipped": "hipped", "roun
 
 def building_of(tags):
     b = tags.get("building") or (tags.get("building:part") and "part")
+    if (not b or b == "no") and tags.get("amenity") == "fountain":
+        # fountain basins (Poseidonbrunnen): Unity builds a stone rim around water
+        return dict(type="fountain", height=0.5, min_height=0.0, levels=0, roof=G.ROOF_KINDS.index("flat"), year=0,
+                    street=None, housenumber=None, name=tags.get("name"))
     if not b or b == "no":
         return None
+    if tags.get("shop") == "mall":
+        b = "mall"  # shopping centres get an indoor mall in Unity
+    if tags.get("amenity") == "shelter" or b == "shelter":
+        # bus and tram shelters are mapped as buildings; Unity builds them as glass and steel, not as a house
+        b = "shelter"
+        return dict(type=b, height=2.6, min_height=0.0, levels=1, roof=G.ROOF_KINDS.index("flat"), year=0,
+                    street=None, housenumber=None, name=tags.get("name"))
     levels = num(tags.get("building:levels"))
     h = num(tags.get("height"))
     roof_levels = num(tags.get("roof:levels"), 0)
@@ -133,6 +148,25 @@ def building_of(tags):
                 roof=G.ROOF_KINDS.index(roof) if roof in G.ROOF_KINDS else G.ROOF_KINDS.index("other"),
                 year=int(year) if year and 1000 < year < 2100 else 0,
                 street=tags.get("addr:street"), housenumber=tags.get("addr:housenumber"), name=tags.get("name"))
+
+
+POI_KEYS = ("shop", "amenity", "tourism", "leisure", "craft", "office")
+POI_SKIP = {"parking", "bench", "waste_basket", "bicycle_parking", "recycling", "post_box", "vending_machine", "toilets",
+            "parking_entrance", "telephone", "atm", "charging_station", "taxi", "drinking_water", "clock", "fountain",
+            "shelter", "loading_dock", "motorcycle_parking", "grit_bin", "waste_disposal", "parcel_locker", "bicycle_rental",
+            "artwork", "information", "picnic_table", "viewpoint", "playground", "pitch", "park", "garden", "yes", "mall"}
+
+
+def poi_of(tags):
+    """Named businesses and places you can go into: 'shop=clothes', 'amenity=cafe', ..."""
+    if not tags.get("name") or tags.get("disused") or tags.get("building") and not any(k in tags for k in POI_KEYS):
+        return None
+    for k in POI_KEYS:
+        v = tags.get(k)
+        if v and v not in POI_SKIP:
+            lv = num((tags.get("level") or "0").split(";")[0], 0)
+            return dict(kind=f"{k}={v}", name=tags["name"], level=int(max(-9, min(9, lv))))
+    return None
 
 
 def stop_kind(tags):
@@ -230,6 +264,15 @@ def centroid(ring):
     return (cx / (3 * a), cz / (3 * a))
 
 
+def inside(ring, p):
+    c = False
+    for k in range(len(ring)):
+        (x0, z0), (x1, z1) = ring[k - 1], ring[k]
+        if (z0 > p[1]) != (z1 > p[1]) and p[0] < x0 + (p[1] - z0) * (x1 - x0) / (z1 - z0):
+            c = not c
+    return c
+
+
 def seg_dist(p, a, b):
     dx, dz = b[0] - a[0], b[1] - a[1]
     l2 = dx * dx + dz * dz
@@ -287,6 +330,16 @@ def main():
             loc = o.location
             if not loc.valid() or not near(loc.lat, loc.lon):
                 continue
+            q = poi_of(tags)
+            if not q and tags.get("tourism") == "artwork" and tags.get("artwork_type") in ("statue", "sculpture", "bust"):
+                # statues stand on their own: Unity builds a bronze figure on a plinth, not a shop door
+                q = dict(kind="artwork=" + tags["artwork_type"], name=tags.get("name") or "", level=0)
+            if q:
+                x, z = xz(loc.lat, loc.lon)
+                t = T(tile_of(x, z))
+                if t:
+                    t.pois.append(dict(q, x=x, z=z, flags=0))
+                    stats["pois"] += 1
             k = stop_kind(tags)
             # Goeteborg maps stops as stop_position nodes (tagged bus_stop / tram_stop) plus platform ways;
             # the nodes are the canonical points. GTFS stops replace these in milestone 2.
@@ -321,7 +374,8 @@ def main():
         elif o.is_area():
             b = building_of(tags)
             ak = None if b else area_kind(tags)
-            if not b and not ak:
+            pq = poi_of(tags)  # shops mapped as indoor rooms or as the building itself
+            if not b and not ak and not pq:
                 continue
             try:
                 polys = []
@@ -339,6 +393,17 @@ def main():
                     if t:
                         t.buildings.append(dict(b, rings=[r2(r) for r in rings]))
                         stats["buildings"] += 1
+                        if pq and b["type"] != "mall":
+                            t.pois.append(dict(pq, x=c[0], z=c[1], flags=0))
+                            stats["pois"] += 1
+            elif not ak:
+                for rings in polys:
+                    if rings:
+                        c = centroid(rings[0])
+                        t = T(tile_of(*c))
+                        if t:
+                            t.pois.append(dict(pq, x=c[0], z=c[1], flags=0))
+                            stats["pois"] += 1
             else:
                 kind = G.AREA_KINDS.index(ak)
                 for rings in polys:
@@ -358,6 +423,15 @@ def main():
                             t.areas.append(dict(kind=kind, name=tags.get("name"),
                                                 rings=[r2(r) for r in clipped if len(r) >= 3]))
                             stats["areas"] += 1
+
+    # businesses inside a mall's outline are indoor shops: Unity puts them along the mall's corridors
+    for t in tiles.values():
+        if t is None:
+            continue
+        malls = [b["rings"][0] for b in t.buildings if b["type"] == "mall"]
+        for q in t.pois:
+            if any(inside(m, (q["x"], q["z"])) for m in malls):
+                q["flags"] |= G.P_INDOOR
 
     # heights: a 65 x 65 grid per tile from the elevation model (heights.py)
     from heights import tile_heights

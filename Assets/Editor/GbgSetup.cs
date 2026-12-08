@@ -71,6 +71,23 @@ public static class GbgSetup {
         L("vglass", null, 1, H("20262C"), .92f, .7f, .7f, false);
         L("tyre", null, 1, H("1C1C1E"), .2f, .08f, 0, false, 4);
         L("lamp", null, 1, H("FFF4D8"), .5f, .2f, 0, false);
+        // interiors
+        L("floorwood", "white_planks_clean", 2.4f, new Color(.78f, .56f, .38f), .45f, .25f);
+        L("floortile", "rectangular_facade_tiles", 2.4f, new Color(1.12f, 1.1f, 1.05f), .55f, .3f, .15f);
+        L("wallin", "beige_wall_001", 3f, W, .2f, .1f);
+        L("counter", null, 1, H("6B4A34"), .55f, .3f, .1f, false);
+        // glass roof over Nordstan's indoor streets: see-through
+        var gl = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+        gl.SetFloat("_Surface", 1); gl.SetFloat("_Blend", 0); gl.SetFloat("_Cull", 0); gl.SetFloat("_ZWrite", 0);
+        gl.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha); gl.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        gl.SetColor("_BaseColor", new Color(.78f, .88f, .92f, .22f)); gl.SetFloat("_Smoothness", .95f);
+        gl.EnableKeyword("_SURFACE_TYPE_TRANSPARENT"); gl.renderQueue = 3000; gl.SetOverrideTag("RenderType", "Transparent");
+        Save(gl, "glassroof");
+        // vehicle windows you can see out of (and into)
+        var vw = new Material(gl); vw.SetColor("_BaseColor", new Color(.1f, .13f, .16f, .26f));
+        // a matt tint: with full reflections URP keeps the sky's reflection at full strength and the street outside looks foggy
+        vw.SetFloat("_Smoothness", .35f); vw.SetFloat("_EnvironmentReflections", 0); vw.EnableKeyword("_ENVIRONMENTREFLECTIONS_OFF");
+        vw.SetFloat("_SpecularHighlights", 0); vw.EnableKeyword("_SPECULARHIGHLIGHTS_OFF"); Save(vw, "vwindow");
         AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/water.mat").SetFloat("_Wind", -1);
         // windows
         var ws = Shader.Find("City/Window");
