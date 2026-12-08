@@ -44,7 +44,11 @@ public class BenchTmp : MonoBehaviour {
                 var p = Transit.At(r, d); var key = (Mathf.FloorToInt(p.x / 512), Mathf.FloorToInt(p.z / 512));
                 if (!byTile.TryGetValue(key, out var l)) byTile[key] = l = new(); l.Add((r, d));
             }
+        // only tiles on the map (a route can run on past its edge)
+        foreach (var k in byTile.Keys.ToList()) if (!File.Exists(Path.Combine(Application.streamingAssetsPath, "gbg", $"t_{k.Item1}_{k.Item2}.bin"))) byTile.Remove(k);
         log.WriteLine($"{routes.Count} routes, {byTile.Values.Sum(l => l.Count)} samples in {byTile.Count} tiles");
+        var csv = new StreamWriter(Path.Combine(dir, "route_audit.csv")) { AutoFlush = true };
+        csv.WriteLine("kind,mode,line,route,d,x,z,value"); int written = 0;
 
         // visit the tiles: each stop loads the ring round it and checks the 3 x 3 tiles in the middle
         var left = new HashSet<(int, int)>(byTile.Keys); int visits = 0;
@@ -64,14 +68,13 @@ public class BenchTmp : MonoBehaviour {
                 if (!left.Remove(k) || !byTile.TryGetValue(k, out var samples)) continue;
                 foreach (var (r, d) in samples) Check(r, d, tubes);
             }
-            if (++visits % 20 == 0) log.WriteLine($"  {visits} visits, {left.Count} tiles left, {issues.Count} issues ({Time.realtimeSinceStartup - t0:0}s)");
+            for (; written < issues.Count; written++) { var i = issues[written]; csv.WriteLine($"{i.kind},{i.r.mode},{i.r.line},\"{i.r.name}\",{i.d:0},{i.p.x:0.0},{i.p.z:0.0},{i.value:0.00}"); }
+            if (++visits % 20 == 0) log.WriteLine($"  {visits} visits, {left.Count} tiles left, {issues.Count} issues: " +
+                string.Join(", ", issues.GroupBy(i => i.kind).Select(g => $"{g.Key} {g.Count()}")) + $" ({Time.realtimeSinceStartup - t0:0}s)");
         }
 
         // results
-        using (var csv = new StreamWriter(Path.Combine(dir, "route_audit.csv"))) {
-            csv.WriteLine("kind,mode,line,route,d,x,z,value");
-            foreach (var i in issues) csv.WriteLine($"{i.kind},{i.r.mode},{i.r.line},\"{i.r.name}\",{i.d:0},{i.p.x:0.0},{i.p.z:0.0},{i.value:0.00}");
-        }
+        csv.Close();
         log.WriteLine($"{visits} visits in {Time.realtimeSinceStartup - t0:0}s");
         foreach (var g in issues.GroupBy(i => i.kind).OrderBy(g => g.Key)) {
             // the same spot shows on every route through it: count places (20 m) as well
