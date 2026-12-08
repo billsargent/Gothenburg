@@ -816,7 +816,7 @@ public static partial class TileBuilder {
             if (s.Kind == "tram") foreach (var r in t.rails) Look(r.pts, 2.6f); else foreach (var r in t.roads) if (r.Kind is not ("footway" or "path" or "cycleway" or "steps")) Look(r.pts, r.width);
             if (best > 25) continue; // no street to stand beside
             var right = new Vector2(dir.y, -dir.x);
-            var c = s.p + right * (w * .5f + 1.6f + 1.4f + BayRoom(s.p, right)) - dir * 2.6f; // behind the pole and a little before it
+            var c = s.p + right * (w * .5f + 1.6f + 1.4f + BayRoom(s.p - dir * 2.6f, right)) - dir * 2.6f; // behind the pole and a little before it
             Vector2 hx = dir * 1.8f, hz = right * .75f;
             var ring = new[] { c - hx - hz, c + hx - hz, c + hx + hz, c - hx + hz };
             bool ok = Gl(c) > .2f && Ground.At(c.x, c.y) - Gl(c) < .5f;
@@ -907,10 +907,20 @@ public static partial class TileBuilder {
         return spots;
     }
 
-    /// Extra distance from the road for a stop pole or shelter on the side of a bus bay.
+    /// Extra distance from the road for a stop pole or shelter beside a bus bay: the bay's width where it stands
+    /// (its tapers included) plus the kerb, so the pole and shelter are behind the bay, never in it.
     static float BayRoom(Vector2 p, Vector2 right) {
-        foreach (var b in Transit.Bays) if ((b.p - p).sqrMagnitude < 30 * 30 && Vector2.Dot(new Vector2(b.dir.y, -b.dir.x), right) > .5f) return 3.4f;
-        return 0;
+        float room = 0;
+        foreach (var b in Transit.Bays) {
+            if ((b.p - p).sqrMagnitude > 70 * 70 || Vector2.Dot(new Vector2(b.dir.y, -b.dir.x), right) < .5f) continue;
+            int best = -1; float bd = (b.hw + 12) * (b.hw + 12);
+            for (int q = 0; q < b.road.Length; q++) { float d = (b.road[q] - p).sqrMagnitude; if (d < bd) { bd = d; best = q; } }
+            if (best < 0) continue;
+            float w = 0; // widest point within 4 m along, for the pole's and shelter's own length
+            for (int q = Mathf.Max(0, best - 2); q <= Mathf.Min(b.road.Length - 1, best + 2); q++) w = Mathf.Max(w, (b.outer[q] - b.road[q]).magnitude - b.hw);
+            if (w > .05f) room = Mathf.Max(room, w + .3f);
+        }
+        return room;
     }
 
     static float LineDist(Vector2[] pts, Vector2 q) {
