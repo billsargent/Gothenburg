@@ -17,6 +17,8 @@ public class GbgWorld : MonoBehaviour {
     public IEnumerable<(Vector2 p, string kind)> TrafficControls() { foreach (var r in loaded.Values) foreach (var c in r.controls) yield return c; }
     public IEnumerable<Vector3> Lamps() { foreach (var r in loaded.Values) foreach (var l in r.lamps) yield return l; }
     public bool IsLoaded(Vector3 p) => loaded.ContainsKey(TileAt(p));
+    /// Whether the land at p is there to stand on: its tile is loaded, or there is no tile there at all.
+    public bool LandReady(Vector3 p) { var k = TileAt(p); return loaded.ContainsKey(k) || !entries.ContainsKey(k); }
     /// Tiles something needs before the player gets near (the far end of a tunnel ahead, which sets its depth):
     /// loaded first, whatever their distance, and kept until let go.
     readonly HashSet<(int, int)> wanted = new();
@@ -103,6 +105,7 @@ public class GbgWorld : MonoBehaviour {
         var moved = new List<KeyValuePair<(int, int), TileBuilder.Result>>(loaded); loaded.Clear();
         foreach (var kv in moved) { kv.Value.Shift(d); loaded[(kv.Key.Item1 - di, kv.Key.Item2 - dj)] = kv.Value; }
         entries.Clear(); foreach (var e in index.tiles) entries[(e.i - Origin.Ti, e.j - Origin.Tj)] = e;
+        var want = new List<(int, int)>(wanted); wanted.Clear(); foreach (var (i, j) in want) wanted.Add((i - di, j - dj));
         Ground.Shift(di, dj);
         player.Shift(d);
         if (Transit.I != null) Transit.I.Shift(d);

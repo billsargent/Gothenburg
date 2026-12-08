@@ -14,6 +14,7 @@ public partial class Transit : MonoBehaviour {
         public string mode, line, name, dest; public Vector2[] pts; public float[] cum; public bool[] bridge, tunnel;
         public string[] stopNames; public float[] stopD, stopBay, arrive, depart, off; public float trip, headway, phase;
         public Rect bounds; public int sections; public float sectionLen;
+        public float vmax, acc; public bool train; // cruise speed (m/s) and acceleration (m/s²)
     }
 
     public static Transit I;
@@ -63,8 +64,10 @@ public partial class Transit : MonoBehaviour {
             r.bounds = Rect.MinMaxRect(x0, z0, x1, z1);
             r.off = d.off != null && d.off.Length == d.x.Length ? d.off : new float[d.x.Length];
             r.cum = new float[r.pts.Length]; for (int k = 1; k < r.pts.Length; k++) r.cum[k] = r.cum[k - 1] + Vector2.Distance(r.pts[k - 1], r.pts[k]);
-            bool tram = r.mode == "tram";
-            float v = tram ? 11f : 12.5f, acc = tram ? 1.0f : 1.1f, dwell = tram ? 30 : 20;
+            bool tram = r.mode == "tram", train = r.train = r.mode == "train";
+            // a regional train cruises at 144 km/h and stands a while at each station
+            r.vmax = train ? 40f : tram ? 11f : 12.5f; r.acc = train ? .45f : tram ? 1.0f : 1.1f;
+            float v = r.vmax, acc = r.acc, dwell = train ? 90 : tram ? 30 : 20;
             int n = d.stops.Length; r.stopNames = new string[n]; r.stopD = new float[n]; r.stopBay = new float[n]; r.arrive = new float[n]; r.depart = new float[n];
             float t = 0;
             for (int s = 0; s < n; s++) {
@@ -72,12 +75,13 @@ public partial class Transit : MonoBehaviour {
                 if (s > 0) t += Leg(r.stopD[s] - r.stopD[s - 1], v, acc);
                 // at the first stop it stands a while before leaving, so people can get on; none at the last
                 bool busy = d.stops[s].name != null && linesAt.TryGetValue(d.stops[s].name, out var ls) && ls.Count >= 4;
-                r.arrive[s] = t; t += s == n - 1 ? 0 : s == 0 ? (tram ? 40 : 60) : busy ? (tram ? 40 : 35) : dwell; r.depart[s] = t;
+                r.arrive[s] = t; t += s == n - 1 ? 0 : s == 0 ? (train ? 300 : tram ? 40 : 60) : train ? dwell : busy ? (tram ? 40 : 35) : dwell; r.depart[s] = t;
             }
-            r.trip = t; r.headway = Headway(d);
+            // a train stands at its last station a few minutes while everyone gets off
+            r.trip = t + (train ? 240 : 0); r.headway = Headway(d);
             r.dest = System.Array.FindLast(r.stopNames, x => !string.IsNullOrEmpty(x)) ?? d.to ?? "";
             r.phase = Geo.Rand(Geo.Hash(r.pts[0].x + r.line.GetHashCode() % 997, r.pts[0].y), 3) * r.headway;
-            r.sections = tram ? 3 : 1; r.sectionLen = tram ? 10.2f : 12f;
+            r.sections = train ? 5 : tram ? 3 : 1; r.sectionLen = train ? VehicleMeshes.TrainL : tram ? 10.2f : 12f;
             routes.Add(r);
         }
         // which routes call at each stop name, for the departure boards
@@ -107,6 +111,7 @@ public partial class Transit : MonoBehaviour {
     /// roughly as Västtrafik runs them in the daytime: trams and city buses every 10 minutes, express (X) buses every 15,
     /// regional buses (three digits) every 30.
     static float Headway(RouteData d) {
+        if (d.mode == "train") return d.interval > 0 ? d.interval * 60 : 7200; // long-distance trains every hour or two
         if (d.interval > 0) return Mathf.Clamp(d.interval * 60, 300, 3600);
         if (d.mode == "tram") return 600;
         var rf = (d.@ref ?? "").Trim();
@@ -150,7 +155,7 @@ public partial class Transit : MonoBehaviour {
 
     /// Distance along the route at 'e' seconds after departure, and the index of the stop it is at (-1 if moving).
     public static (float d, int atStop) Where(Route r, float e) {
-        bool tram = r.mode == "tram"; float v = tram ? 11f : 12.5f, acc = tram ? 1.0f : 1.1f;
+        float v = r.vmax, acc = r.acc;
         int n = r.stopD.Length;
         for (int s = 0; s < n; s++) {
             if (e <= r.depart[s]) {
@@ -218,7 +223,7 @@ public partial class Transit : MonoBehaviour {
     /// built it falls back to the ground grid and is not kept.
     static readonly Dictionary<(int, int), float> portalY = new();
     static float PortalY(Vector2 p, Vector2 outward) {
-        var key = (Mathf.RoundToInt(p.x / 30), Mathf.RoundToInt(p.y / 30));
+        var key = (Mathf.RoundToInt((p.x + Origin.Offset.x) / 30), Mathf.RoundToInt((p.y + Origin.Offset.y) / 30)); // world metres
         if (portalY.TryGetValue(key, out float y)) return y;
         var q = outward.sqrMagnitude > 1e-4f ? p + outward.normalized * 4 : p;
         float g = Ground.Land(q.x, q.y);
@@ -285,16 +290,16 @@ public partial class Transit : MonoBehaviour {
     /// line of a red light, or the back of the vehicle ahead. At each stop it stands at least a short while, so
     /// people can get on, even when late. Only a vehicle far behind (time skipped ahead) that nobody rides jumps.
     float Follow(Vehicle v, float sched) {
-        var r = v.r; bool tram = r.mode == "tram";
+        var r = v.r; bool tram = r.mode == "tram", train = r.train;
         float dt = Time.deltaTime * timeScale; if (dt <= 0) return v.d;
-        float cruise = tram ? 11f : 12.5f, acc = tram ? 1.0f : 1.1f, brake = 1.3f;
+        float cruise = r.vmax, acc = r.acc, brake = train ? .7f : 1.3f;
         if (sched - v.d > 600 && v != Riding) {
             v.spd = cruise; v.lastSched = sched; v.dwellStop = -1; v.stopAt = -1;
             for (int s = 0; s < r.stopD.Length; s++) if (r.stopD[s] < sched - 1) v.doneStop = s;
             return sched;
         }
         float schedV = v.lastSched >= 0 ? Mathf.Max(0, (sched - v.lastSched) / dt) : 0; v.lastSched = sched;
-        float want = Mathf.Min(cruise * 1.3f, schedV + Mathf.Sqrt(2 * acc * Mathf.Max(0, sched - v.d)));
+        float want = Mathf.Min(cruise * (train ? 1.1f : 1.3f), schedV + Mathf.Sqrt(2 * acc * Mathf.Max(0, sched - v.d)));
         float limit = sched - v.d;
         // its own stops (not the first and last): pull up and stand there a while
         if (v.dwellStop >= 0) {
@@ -303,7 +308,7 @@ public partial class Transit : MonoBehaviour {
         } else {
             for (int s = Mathf.Max(1, v.doneStop + 1); s < r.stopD.Length - 1; s++) {
                 float to = r.stopD[s] - v.d; if (to < -1) { v.doneStop = s; continue; }
-                if (to < 1 && v.spd < 1) { v.dwellStop = s; v.dwellUntil = clock + Mathf.Max(tram ? 15 : 12, (r.depart[s] - r.arrive[s]) * .6f); limit = Mathf.Min(limit, 0); }
+                if (to < 1 && v.spd < 1) { v.dwellStop = s; v.dwellUntil = clock + Mathf.Max(train ? 60 : tram ? 15 : 12, (r.depart[s] - r.arrive[s]) * .6f); limit = Mathf.Min(limit, 0); }
                 else limit = Mathf.Min(limit, Mathf.Max(0, to));
                 break;
             }
@@ -313,7 +318,7 @@ public partial class Transit : MonoBehaviour {
             var tip = front.position + front.forward * (r.sectionLen * .5f);
             // a red light ahead sets a stop line, which holds until the light turns green; looked at from 12 m back so
             // the line still counts when the vehicle is right at it
-            if (Traffic.I != null) {
+            if (Traffic.I != null && !train) { // trains have their own track, without lights or cars
                 if (v.stopAt >= 0) {
                     float again = Traffic.I.StopAhead(tip - f * 12, f, 60);
                     if (float.IsInfinity(again) || Mathf.Abs(again - 12 - (v.stopAt + 1.5f - v.d)) > 6) v.stopAt = -1;
@@ -332,7 +337,13 @@ public partial class Transit : MonoBehaviour {
                 }
             }
             // and a car ahead in its lane (trams share the street with cars in many places): 3 m behind it
-            if (Traffic.I != null) limit = Mathf.Min(limit, Mathf.Max(0, Traffic.I.CarAhead(tip, f, 60) - 3));
+            if (Traffic.I != null && !train) limit = Mathf.Min(limit, Mathf.Max(0, Traffic.I.CarAhead(tip, f, 60) - 3));
+        }
+        // the train you ride brakes for land not loaded yet ahead (the tiles stream in as it goes), so it never runs off
+        // the edge of the world at 144 km/h
+        if (train && v == Riding && GbgWorld.I != null) {
+            float need = v.spd * v.spd / (2 * brake) + 200;
+            for (float x = 50; x <= need; x += 100) if (!GbgWorld.I.LandReady(At(r, v.d + x))) { limit = Mathf.Min(limit, Mathf.Max(0, x - 80)); break; }
         }
         want = Mathf.Min(want, Mathf.Sqrt(2 * brake * Mathf.Max(0, limit)));
         v.spd = Mathf.MoveTowards(v.spd, want, (want > v.spd ? acc : 4f) * dt);
@@ -347,8 +358,9 @@ public partial class Transit : MonoBehaviour {
         v.parts = new Transform[r.sections];
         for (int s = 0; s < r.sections; s++) {
             bool front = s == 0, back = s == r.sections - 1; int si = s;
-            string key = r.mode == "tram" ? $"tram {r.line} {(front ? "f" : "")}{(back ? "b" : "")}" : $"bus {r.line}";
-            var go = r.mode == "tram" ? VehicleMeshes.Spawn(key, b => VehicleMeshes.TramSection(b, front, back, r.line), v.root.transform)
+            string key = r.mode == "tram" ? $"tram {r.line} {(front ? "f" : "")}{(back ? "b" : "")}" : r.train ? $"train {(front ? "f" : "")}{(back ? "b" : "")}" : $"bus {r.line}";
+            var go = r.train ? VehicleMeshes.Spawn(key, b => VehicleMeshes.TrainCar(b, front, back), v.root.transform)
+                   : r.mode == "tram" ? VehicleMeshes.Spawn(key, b => VehicleMeshes.TramSection(b, front, back, r.line), v.root.transform)
                                       : VehicleMeshes.Spawn(key, b => VehicleMeshes.Bus(b, r.line), v.root.transform);
             v.parts[s] = go.transform;
         }
@@ -366,7 +378,7 @@ public partial class Transit : MonoBehaviour {
     static bool OnBridge(Route r, float d) { var (lo, hi, _) = Seg(r, Mathf.Clamp(d, 0, r.cum[^1])); return r.bridge[lo] || r.bridge[hi]; }
 
     void Place(Vehicle v, float d) {
-        var r = v.r; float gap = .35f;
+        var r = v.r; float gap = r.train ? .6f : .35f;
         for (int s = 0; s < v.parts.Length; s++) {
             float f = d - s * (r.sectionLen + gap), b = f - r.sectionLen;
             float df = TunnelDepth(r, f, out _, out _, out _), db = TunnelDepth(r, b, out _, out _, out _);
@@ -442,20 +454,21 @@ public partial class Transit : MonoBehaviour {
         if (Riding == null) {
             if (Interiors.I != null && Interiors.I.Claims) { Hint = ""; return; } // E opens the door instead
             var cand = Boardable(w.player.transform.position);
-            Hint = cand != null ? $"E: board {(cand.r.mode == "tram" ? "tram" : "bus")} {cand.r.line} towards {cand.r.dest}" : "";
+            Hint = cand != null ? (cand.r.train ? $"E: board the train to {cand.r.dest}" : $"E: board {(cand.r.mode == "tram" ? "tram" : "bus")} {cand.r.line} towards {cand.r.dest}") : "";
             if (cand != null && e) Board(cand);
             return;
         }
         var r = Riding.r; float d = Riding.d; int at = AtStop(Riding);
         int next = System.Array.FindIndex(r.stopD, sd => sd > d + .5f);
-        RideInfo = $"{(r.mode == "tram" ? "Spårvagn" : "Buss")} {r.line} mot {r.dest}   " + (at >= 0 ? $"Hållplats: {r.stopNames[at]}" : next >= 0 ? $"Nästa: {r.stopNames[next]}" : "");
+        RideInfo = (r.train ? $"Tåg mot {r.dest}   " : $"{(r.mode == "tram" ? "Spårvagn" : "Buss")} {r.line} mot {r.dest}   ") + (at >= 0 ? $"Hållplats: {r.stopNames[at]}" : next >= 0 ? $"Nästa: {r.stopNames[next]}" : "");
         Hint = at >= 0 ? "E: get off" : "";
         if (at >= 0 && at != lastStop) lastStop = at;
         w.player.transform.position = Riding.parts[0].position; // keeps tile streaming centred on the ride
         var cam = w.cam.transform;
         var mouse = UnityEngine.InputSystem.Mouse.current;
         if (mouse != null && Cursor.lockState == CursorLockMode.Locked) { var dl = mouse.delta.ReadValue() * .08f; rideYaw += dl.x; ridePitch = Mathf.Clamp(ridePitch - dl.y, -70, 70); }
-        cam.localPosition = new Vector3(-.82f, r.mode == "tram" ? 1.74f : 1.72f, r.mode == "tram" ? .35f : .5f); // seated by a window
+        cam.localPosition = r.train ? new Vector3(-1.0f, 2.49f, .45f) : new Vector3(-.82f, r.mode == "tram" ? 1.74f : 1.72f, r.mode == "tram" ? .35f : .5f); // seated by a window
+        if (r.train) AskAhead(r, d);
         cam.localRotation = Quaternion.Euler(ridePitch, rideYaw, 0);
         if ((e && at >= 0) || at == r.stopD.Length - 1) Leave();
     }
@@ -468,6 +481,7 @@ public partial class Transit : MonoBehaviour {
 
     void Leave() {
         var w = GbgWorld.I; var v = Riding; Riding = null; RideInfo = ""; Hint = "";
+        foreach (var q in rideAsk) w.Want(q, false); rideAsk.Clear();
         var part = v.parts[0]; var p = part.position + part.right * 2.6f;
         w.cam.transform.SetParent(w.player.transform, false); w.cam.transform.localPosition = new Vector3(0, 1.64f, 0); w.cam.transform.localRotation = Quaternion.identity;
         w.player.Teleport(GbgWorld.FindGround(p), part.eulerAngles.y);

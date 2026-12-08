@@ -6,7 +6,7 @@ using UnityEngine;
 public partial class Transit {
     partial class Vehicle {
         public GameObject[][] seat;            // per section, per seat: the person sitting there, or null
-        public List<GameObject> waiting = new(); public int waitStop = -1, swapStop = -1;
+        public List<GameObject> waiting = new(); public int waitStop = -1, swapStop = -1; public float nextPax;
     }
 
     class Mover { public GameObject go; public Vector3 to; public float speed, dieAt; public System.Action arrive; }
@@ -25,10 +25,12 @@ public partial class Transit {
             foreach (var w in v.waiting) if (w) w.transform.position -= d;
         }
         foreach (var m in movers) { if (m.go) m.go.transform.position -= d; m.to -= d; }
+        for (int q = 0; q < rideAsk.Count; q++) rideAsk[q] -= d;
+        ShiftTubes(d);
     }
 
-    Vector3[] SeatsOf(Route r) => r.mode == "tram" ? VehicleMeshes.TramSeats : VehicleMeshes.BusSeats;
-    float WidthOf(Route r) => r.mode == "tram" ? 2.65f : 2.55f;
+    Vector3[] SeatsOf(Route r) => r.train ? VehicleMeshes.TrainSeats : r.mode == "tram" ? VehicleMeshes.TramSeats : VehicleMeshes.BusSeats;
+    float WidthOf(Route r) => r.train ? VehicleMeshes.TrainW : r.mode == "tram" ? 2.65f : 2.55f;
 
     static GameObject PersonGo(bool seated, int variant, Transform parent) {
         variant = ((variant % VehicleMeshes.PersonVariants) + VehicleMeshes.PersonVariants) % VehicleMeshes.PersonVariants;
@@ -38,7 +40,7 @@ public partial class Transit {
     }
 
     /// Whether a seat is the one the player takes when riding (seated by a window at the front, left).
-    static bool PlayerSeat(Vehicle v, int part, Vector3 s) => part == 0 && s.x < 0 && Mathf.Abs(s.z - (v.r.mode == "tram" ? .35f : .5f)) < .5f;
+    static bool PlayerSeat(Vehicle v, int part, Vector3 s) => part == 0 && s.x < 0 && Mathf.Abs(s.z - (v.r.mode == "bus" ? .5f : .35f)) < .5f;
 
     void SitDown(Vehicle v, int part, int si, int variant) {
         var s = SeatsOf(v.r)[si];
@@ -53,6 +55,7 @@ public partial class Transit {
             v.seat = new GameObject[v.parts.Length][];
             uint h = (uint)((r.line ?? "").GetHashCode() * 31 + v.k * 7919);
             float full = .25f + .35f * Geo.Rand(h, 1);
+            if (r.train && v.d <= r.stopD[0] + 1) full = .04f; // a train standing at its first station fills up there
             for (int p = 0; p < v.parts.Length; p++) {
                 v.seat[p] = new GameObject[seats.Length];
                 for (int si = 0; si < seats.Length; si++)
@@ -68,7 +71,7 @@ public partial class Transit {
             float len = Mathf.Min(r.sections * (r.sectionLen + .35f) - 2, 14), w = WidthOf(r);
             for (int q = 0; q < n; q++) {
                 float u = 1 + Geo.Rand(h, 10 + q) * len, d = r.stopD[next] - u;
-                var p = Surface(At(r, d)); var f = At(r, d + 1) - At(r, d - 1); f.y = 0; f.Normalize();
+                var p = Surface(At(r, d), OnBridge(r, d)); var f = At(r, d + 1) - At(r, d - 1); f.y = 0; f.Normalize();
                 var right = new Vector3(f.z, 0, -f.x);
                 var at = p + right * (w * .5f + 1.1f + Geo.Rand(h, 20 + q) * 1.6f); at = GbgWorld.FindGround(at);
                 var go = PersonGo(false, (int)(h >> 4) + q * 11, transform); go.transform.position = at;
@@ -110,8 +113,54 @@ public partial class Transit {
                 v.waiting.Clear(); v.waitStop = -1;
             }
         }
+        if (r.train) TrainEnds(v, seats);
         // passed the stop without standing there (time skipped ahead): the waiting people go
         if (v.waitStop >= 0 && v.doneStop >= v.waitStop && v.dwellStop != v.waitStop) { ClearWaiting(v); v.waitStop = -1; }
+    }
+
+    /// A train at its first station: people keep coming along the platform to the doors and sitting down until just
+    /// before it leaves. At its last station: everyone gets off, a few each second, and walks away along the platform.
+    void TrainEnds(Vehicle v, Vector3[] seats) {
+        var r = v.r; int at = AtStop(v), n = r.stopD.Length;
+        if (at != 0 && at != n - 1 || Time.time < v.nextPax || v.parts.Length == 0) return;
+        uint h = (uint)(v.k * 7349 + Time.frameCount * 31);
+        int p = (int)(Geo.Rand(h, 1) * v.parts.Length * .999f); var part = v.parts[p];
+        float side = VehicleMeshes.TrainW * .5f;
+        if (at == 0) {
+            if (clock > Departure(r, v.k) + r.depart[0] - 25) return;
+            v.nextPax = Time.time + .6f + Geo.Rand(h, 2) * 2.4f;
+            float dz = (Geo.Rand(h, 3) < .5f ? 1 : -1) * VehicleMeshes.TrainL * .3f;
+            var door = part.TransformPoint(new Vector3(side + .3f, 0, dz));
+            var from = GbgWorld.FindGround(door + part.right * (2.5f + Geo.Rand(h, 4) * 4) + part.forward * (Geo.Rand(h, 5) - .5f) * 24);
+            var go = PersonGo(false, (int)(h >> 3), transform); go.transform.position = from;
+            var veh = v; int seed = (int)(h >> 5);
+            movers.Add(new Mover { go = go, to = GbgWorld.FindGround(door), speed = 1.35f, dieAt = Time.time + 25, arrive = () => {
+                if (veh.seat == null || p >= veh.seat.Length) return;
+                var free = new List<int>(); for (int si = 0; si < seats.Length; si++) if (veh.seat[p][si] == null && !PlayerSeat(veh, p, seats[si])) free.Add(si);
+                if (free.Count > 0) SitDown(veh, p, free[Mathf.Abs(seed) % free.Count], seed);
+            } });
+        } else {
+            v.nextPax = Time.time + .25f + Geo.Rand(h, 2) * .4f;
+            if (v.seat == null) return;
+            for (int q = 0; q < v.parts.Length; q++) {
+                int pp = (p + q) % v.parts.Length; int si = System.Array.FindIndex(v.seat[pp], x => x != null); if (si < 0) continue;
+                Destroy(v.seat[pp][si]); v.seat[pp][si] = null; part = v.parts[pp];
+                var door = part.TransformPoint(new Vector3(side + .3f, 0, seats[si].z > 0 ? VehicleMeshes.TrainL * .3f : -VehicleMeshes.TrainL * .3f));
+                var go = PersonGo(false, (int)h + si, transform); go.transform.position = GbgWorld.FindGround(door);
+                var away = GbgWorld.FindGround(door + part.right * (3 + Geo.Rand(h, 3) * 3) - part.forward * (10 + Geo.Rand(h, 4) * 30));
+                movers.Add(new Mover { go = go, to = away, speed = 1.35f, dieAt = Time.time + 30 });
+                break;
+            }
+        }
+    }
+
+    /// While riding a train: the tiles along the next 2.5 km of track, wanted ahead of the player so they are built
+    /// before the train gets there.
+    readonly List<Vector3> rideAsk = new(); float rideAskAt;
+    void AskAhead(Route r, float d) {
+        if (Time.time < rideAskAt) return; rideAskAt = Time.time + .5f;
+        var w = GbgWorld.I; foreach (var q in rideAsk) w.Want(q, false); rideAsk.Clear();
+        for (float x = 0; x < 2500; x += 150) { var q = At(r, d + x); rideAsk.Add(q); w.Want(q); }
     }
 
     void ClearWaiting(Vehicle v) { foreach (var go in v.waiting) if (go) Destroy(go); v.waiting.Clear(); }
