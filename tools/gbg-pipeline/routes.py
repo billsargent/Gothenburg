@@ -172,6 +172,65 @@ def chain(ways, mode="bus"):
     return out, flags, offs
 
 
+def turn_loops(shape, br, lane, R=8.0, L=14.0):
+    """Where a bus route doubles back on itself (OSM maps a terminal or a turning place as in and out along the
+    same way), the bus would spin on the spot. Replace each such reversal with a turning loop: from its lane
+    L metres before the end, round a circle of radius R a little beyond it (turning left), and back into the
+    lane the other way. The loop's points carry their own position (no lane offset)."""
+    k, n_loops = 1, 0
+    while k < len(shape) - 1:
+        a = (shape[k][0] - shape[k - 1][0], shape[k][1] - shape[k - 1][1])
+        b = (shape[k + 1][0] - shape[k][0], shape[k + 1][1] - shape[k][1])
+        la, lb = math.hypot(*a), math.hypot(*b)
+        if la < .5 or lb < .5 or (a[0] * b[0] + a[1] * b[1]) / la / lb > -.9:
+            k += 1
+            continue
+        P = shape[k]
+        d = (a[0] / la, a[1] / la)
+        right = (d[1], -d[0])
+        i, acc = k, 0.0
+        while i > 0 and acc < L:
+            acc += math.dist(shape[i - 1], shape[i])
+            i -= 1
+        j, acc = k, 0.0
+        while j < len(shape) - 1 and acc < L:
+            acc += math.dist(shape[j], shape[j + 1])
+            j += 1
+        oi, oj = lane[i][0], lane[j][0]
+        S = (shape[i][0] + right[0] * oi, shape[i][1] + right[1] * oi)
+        E = (shape[j][0] - right[0] * oj, shape[j][1] - right[1] * oj)  # going back, its right is our left
+        C = (P[0] + d[0] * R * .3, P[1] + d[1] * R * .3)
+
+        def tangent(Q, leaving):
+            # the angle on the circle where a left-turning (anticlockwise) path meets the line from or to Q
+            best, phi = 1e9, 0.0
+            for q in range(3600):
+                f = q * math.tau / 3600
+                T = (C[0] + R * math.cos(f), C[1] + R * math.sin(f))
+                t = (-math.sin(f), math.cos(f))  # direction of travel at T
+                v = (Q[0] - T[0], Q[1] - T[1]) if leaving else (T[0] - Q[0], T[1] - Q[1])
+                lv = math.hypot(*v)
+                if lv < 1e-6 or (v[0] * t[0] + v[1] * t[1]) <= 0:
+                    continue
+                cr = abs(v[0] * t[1] - v[1] * t[0]) / lv
+                if cr < best:
+                    best, phi = cr, f
+            return phi
+
+        f1, f2 = tangent(S, False), tangent(E, True)
+        if f2 <= f1:
+            f2 += math.tau
+        steps = max(4, int((f2 - f1) * R / 2))
+        loop = [(C[0] + R * math.cos(f1 + (f2 - f1) * q / steps), C[1] + R * math.sin(f1 + (f2 - f1) * q / steps))
+                for q in range(steps + 1)]
+        shape[i + 1:j] = loop
+        br[i + 1:j] = [0] * len(loop)
+        lane[i + 1:j] = [(0.0, 0.0, lane[i][2])] * len(loop)
+        k = i + 1 + len(loop)
+        n_loops += 1
+    return n_loops
+
+
 BAY_FROM = 3000  # metres from Brunnsparken: outside the inner city, buses on two-way main roads pull into a bay
 BAY_CORE = 1200  # inside this (Inom Vallgraven, Nordstan, Centralen) no bay is guessed at all
 BAY_KINDS = {"trunk", "primary", "secondary", "tertiary", "unclassified"}
@@ -338,6 +397,8 @@ def main():
         if r["mode"] != "bus":
             ways = [(p, b, (0.0, 0.0, 0.0)) for p, b, _ in ways]
         shape, br, lane = chain(ways, r["mode"])
+        if r["mode"] == "bus":
+            tally["turning loops"] += turn_loops(shape, br, lane)
         offs = [o for o, _, _ in lane]
         if len(shape) < 2:
             continue

@@ -156,7 +156,7 @@ public class GbgWorld : MonoBehaviour {
     }
 
     // ---------------------------------------------------------------- HUD
-    string street = ""; float streetAt; string boardStop; List<(string line, string to, string mode, int min)> board; float fps, fpsT; int frames;
+    string street = ""; float streetAt; string boardStop; List<(string line, string to, string mode, int min, Vector2 at)> board; List<string> boardBay; float fps, fpsT; int frames;
     public string Street => street;
     void Update() {
         frames++; fpsT += Time.unscaledDeltaTime; if (fpsT > .5f) { fps = frames / fpsT; frames = 0; fpsT = 0; }
@@ -173,7 +173,16 @@ public class GbgWorld : MonoBehaviour {
             if (tr != null && !tr.IsRiding && (inn == null || inn.Where == null)) {
                 float sb = 30 * 30;
                 foreach (var st in Stops()) { if (!tr.HasStop(st.name)) continue; float dd = (st.p - c).sqrMagnitude; if (dd < sb) { sb = dd; boardStop = st.name; } }
-                if (boardStop != null) board = tr.Departures(boardStop);
+                if (boardStop != null) {
+                    // a terminal lists more; each line's bay (Läge) is the letter of the stop point it pulls up at
+                    var pts = new List<GbgTile.Stop>(); foreach (var st in Stops()) if (st.name == boardStop && !string.IsNullOrEmpty(st.@ref)) pts.Add(st);
+                    board = tr.Departures(boardStop, pts.Count >= 3 ? 14 : 8); boardBay = new();
+                    foreach (var b in board) {
+                        string bay = null; float bd = 40 * 40;
+                        foreach (var st in pts) { float dd = (st.p - b.at).sqrMagnitude; if (dd < bd) { bd = dd; bay = st.@ref; } }
+                        boardBay.Add(bay);
+                    }
+                }
             }
         }
     }
@@ -201,11 +210,12 @@ public class GbgWorld : MonoBehaviour {
             GUI.color = new Color(.05f, .1f, .2f, .82f); GUI.DrawTexture(new Rect(bx, by, bw, 44 + board.Count * lh), Texture2D.whiteTexture); GUI.color = Color.white;
             Shadowed(new Rect(bx + 12, by + 6, bw - 20, 30), $"Avgångar · {boardStop}", small);
             for (int k = 0; k < board.Count; k++) {
-                var (line, to, mode, min) = board[k]; float y = by + 34 + k * lh;
+                var (line, to, mode, min, _) = board[k]; float y = by + 34 + k * lh; string bay = boardBay != null && k < boardBay.Count ? boardBay[k] : null;
                 float lw = Mathf.Max(40, small.CalcSize(new GUIContent(line)).x + 8); // long names (Lisebergslinjen) get a wider badge
                 GUI.color = mode == "tram" ? new Color(.2f, .5f, .95f) : new Color(.15f, .65f, .35f); GUI.DrawTexture(new Rect(bx + 12, y + 2, lw, 19), Texture2D.whiteTexture); GUI.color = Color.white;
                 GUI.Label(new Rect(bx + 15, y, lw, 22), line, small);
-                GUI.Label(new Rect(bx + 22 + lw, y, bw - 100 - lw, 22), to, small);
+                GUI.Label(new Rect(bx + 22 + lw, y, bw - 150 - lw, 22), to, small);
+                if (bay != null) GUI.Label(new Rect(bx + bw - 122, y, 50, 22), bay.Length <= 2 ? $"Läge {bay}" : bay, small);
                 GUI.Label(new Rect(bx + bw - 72, y, 64, 22), min <= 0 ? "Nu" : $"{min} min", small);
             }
         }
