@@ -52,6 +52,13 @@ public static partial class TileBuilder {
             else seaWater = true;
             Geo.Fill(water, 512, 1, org, a.rings, (byte)id); anyWater = true;
         }
+        // open sea is not mapped as areas (only the coastline is): ground the pipeline left at sea level is sea
+        bool lowAny = false; foreach (float hv in t.heights) if (hv < .2f) { lowAny = true; break; }
+        if (lowAny)
+            for (int z = 0; z < 512; z++) for (int x = 0; x < 512; x++) {
+                int k = z * 512 + x; if (water[k] != 0) continue;
+                if (t.LandHeight(org.x + x + .5f, org.y + z + .5f) < .2f) { water[k] = 1; seaWater = true; anyWater = true; }
+            }
         // quay edges: stone on both sides of the shoreline
         for (int z = 0; z < 512; z++) for (int x = 0; x < 512; x++) {
             int k = z * 512 + x; byte w = water[k];

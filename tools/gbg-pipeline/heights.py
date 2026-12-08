@@ -10,6 +10,8 @@ https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 import argparse
 import math
 import os
+import time
+import urllib.error
 import urllib.request
 
 import numpy as np
@@ -99,13 +101,24 @@ def city_tile(i, j, tile_size):
     """(heights array with NaN for no data, transform) for one tile, downloading it once."""
     os.makedirs(CITY_DIR, exist_ok=True)
     p = os.path.join(CITY_DIR, f"t_{i}_{j}.tif")
+    if os.path.exists(p + ".none"):
+        return None  # the service had nothing for this tile last time (delete the .none file to ask again)
     if not os.path.exists(p):
         m = 16  # margin so samples on the tile edge have neighbours
         e0, n0 = E0 + i * tile_size - m, N0 + j * tile_size - m
         url = CITY_WCS.format(e0=e0, e1=e0 + tile_size + 2 * m, n0=n0, n1=n0 + tile_size + 2 * m)
-        data = urllib.request.urlopen(url, timeout=120).read()
+        data = b""
+        for attempt in range(4):  # the service now and then answers 500 or times out: try again, then go without
+            try:
+                data = urllib.request.urlopen(url, timeout=120).read()
+                break
+            except (urllib.error.URLError, TimeoutError, ConnectionError) as ex:
+                print(f"  city WCS tile {i},{j}: {ex} (attempt {attempt + 1})")
+                time.sleep(3 * (attempt + 1))
         if data[:2] not in (b"MM", b"II"):
-            raise SystemExit(f"city WCS did not return a TIFF for tile {i},{j}: {data[:200]!r}")
+            print(f"  city WCS gave no TIFF for tile {i},{j}; the terrain tiles stand in there")
+            open(p + ".none", "w").close()
+            return None
         with open(p, "wb") as f:
             f.write(data)
     im = Image.open(p)
@@ -414,7 +427,10 @@ def tile_heights(tiles, tile_size, hn, water_kind):
     for (i, j), t in tiles.items():
         if t is None:
             continue
-        a, tr = city_tile(i, j, tile_size)
+        got_tile = city_tile(i, j, tile_size)
+        if got_tile is None:
+            continue
+        a, tr = got_tile
         a0, b0 = (i - i0) * (hn - 1), (j - j0) * (hn - 1)
         X, Z = np.meshgrid(gx[a0:a0 + hn], gz[b0:b0 + hn])
         v = city_sample(a, tr, X, Z)
@@ -446,6 +462,20 @@ def tile_heights(tiles, tile_size, hn, water_kind):
         land = np.where(valid | water, land, land + delta * np.clip(cov * 4, 0, 1))
     w = np.clip(blur(valid.astype(np.float32)) * 1.5 - .25, 0, 1) * valid
     land = np.where(valid, w * np.nan_to_num(city) + (1 - w) * land, land)
+    # the city's laser model reads the sea surface (about 0 m) where OSM maps no water, round the archipelago and in
+    # bays: low ground there that joins the sea is sea, not a plain at 0.3 m
+    low = valid & ~water & (np.nan_to_num(city, nan=9.0) < 0.45)
+    joined, frontier = np.zeros_like(water), water & (level < 0.5)
+    while True:
+        p = np.pad(frontier, 1)
+        grow = low & ~joined & (p[1:-1, :-2] | p[1:-1, 2:] | p[:-2, 1:-1] | p[2:, 1:-1])
+        if not grow.any():
+            break
+        joined |= grow
+        frontier = grow
+    water = water | joined
+    level = np.where(joined, 0.0, level).astype(np.float32)
+    print(f"sea read by the city model: {int(joined.sum())} cells joined to the sea")
     land = np.maximum(land, 0.3)
     print(f"city elevation model: {got} tiles with data")
     level = clamp_levels(level, bodies, water, land)
