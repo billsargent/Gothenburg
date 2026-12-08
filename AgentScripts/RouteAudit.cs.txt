@@ -99,11 +99,9 @@ public class BenchTmp : MonoBehaviour {
     /// Height a vehicle rides at: as Transit.Place does it.
     static float RideY(Transit.Route r, float d, out float depth, out bool bridge) {
         var p = Transit.At(r, d); depth = Transit.TunnelDepth(r, d, out _, out _, out _);
-        int k = 0; while (k + 1 < r.cum.Length && r.cum[k + 1] < d) k++;
-        bridge = r.bridge[k] || r.bridge[Mathf.Min(k + 1, r.bridge.Length - 1)];
+        bridge = Transit.OnBridge(r, d);
         if (depth > 0) return p.y;
-        float up = bridge ? 6 : 1.5f;
-        return Physics.Raycast(p + Vector3.up * up, Vector3.down, out var hit, up + 8, 1 << TileBuilder.GroundLayer) ? hit.point.y + .05f : p.y;
+        return Transit.Surface(p, bridge).y; // as the vehicles ride (Transit.Place)
     }
 
     void Check(Transit.Route r, float d, List<Bounds> tubes) {

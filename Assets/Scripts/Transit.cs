@@ -203,8 +203,10 @@ public partial class Transit : MonoBehaviour {
         float y;
         float depth = TunnelDepth(r, d, out float ya0, out float yb0, out float u0);
         if (depth > 0) y = Mathf.Lerp(ya0, yb0, u0) - depth + .12f;
-        else if (r.bridge[lo] && r.bridge[hi]) {
-            int a = lo, b = hi; while (a > 0 && r.bridge[a - 1]) a--; while (b < r.bridge.Length - 1 && r.bridge[b + 1]) b++;
+        else if (r.bridge[lo] || r.bridge[hi]) {
+            // straight between the last points on land either side (a bridge of one piece has no flagged point inside
+            // it, so the first and last pieces count too)
+            int a = lo, b = hi; while (a > 0 && r.bridge[a]) a--; while (b < r.bridge.Length - 1 && r.bridge[b]) b++;
             float ya = Ground.Land(r.pts[a].x, r.pts[a].y), yb = Ground.Land(r.pts[b].x, r.pts[b].y), span = r.cum[b] - r.cum[a];
             y = Mathf.Max(Mathf.Lerp(ya, yb, span > 0 ? (d - r.cum[a]) / span : 0), Ground.Land(p.x, p.y)) + .12f;
         } else y = Ground.Land(p.x, p.y) + .12f;
@@ -355,15 +357,29 @@ public partial class Transit : MonoBehaviour {
         return v;
     }
 
-    /// Track or road surface under a point: the terrain (pressed flat under tracks) or a bridge deck.
-    /// The ray starts 1.5 m up, or 6 m on the route's own bridges (whose decks can sit above the line between their
-    /// ends): from 6 m everywhere it hit any overpass less than 6 m above the track, and the vehicle hopped onto it.
-    static Vector3 Surface(Vector3 p, bool deck) {
-        float up = deck ? 6 : 1.5f;
-        if (Physics.Raycast(p + Vector3.up * up, Vector3.down, out var hit, up + 8, 1 << TileBuilder.GroundLayer)) return new Vector3(p.x, hit.point.y + .05f, p.z);
-        return p;
+    /// Track or road surface under a point p from At. Off the route's own bridges only the terrain counts (pressed to
+    /// the track, often metres off the coarse height grid At uses): any deck there is an overpass, and a vehicle that
+    /// took it hopped up onto it. On its own bridges the highest deck or ground at most 2.5 m above the straight line
+    /// between the bridge ends, so a deck spanning a dip holds the vehicle but a road crossing over it does not.
+    static readonly RaycastHit[] surfHits = new RaycastHit[8];
+    public static Vector3 Surface(Vector3 p, bool deck) {
+        int n = Physics.RaycastNonAlloc(p + Vector3.up * 14, Vector3.down, surfHits, 40, 1 << TileBuilder.GroundLayer);
+        float best = float.NegativeInfinity;
+        for (int i = 0; i < n; i++) {
+            var h = surfHits[i]; bool terrain = h.collider is TerrainCollider;
+            if (deck ? h.point.y > p.y + 2.5f : !terrain) continue;
+            if (h.point.y > best) best = h.point.y;
+        }
+        // on a bridge, never down to the water or road under it where the deck has a gap
+        if (deck && best < p.y - 2.5f) return p;
+        return float.IsNegativeInfinity(best) ? p : new Vector3(p.x, best + .05f, p.z);
     }
-    static bool OnBridge(Route r, float d) { var (lo, hi, _) = Seg(r, Mathf.Clamp(d, 0, r.cum[^1])); return r.bridge[lo] || r.bridge[hi]; }
+    /// On or within 4 m of one of the route's own bridges (the deck starts at the quay, a little before the first
+    /// point OSM marks as bridge).
+    public static bool OnBridge(Route r, float d) {
+        foreach (float x in new[] { d, d - 4, d + 4 }) { var (lo, hi, _) = Seg(r, Mathf.Clamp(x, 0, r.cum[^1])); if (r.bridge[lo] || r.bridge[hi]) return true; }
+        return false;
+    }
 
     void Place(Vehicle v, float d) {
         var r = v.r; float gap = .35f;
