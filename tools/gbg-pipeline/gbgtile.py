@@ -11,12 +11,15 @@ All values little-endian. Coordinates are float32 metres from the world origin
                         i32 street, i32 housenumber, i32 name, poly)
   areas   : u32 n, n * (u8 kind, i32 name, poly)
   stops   : u32 n, n * (u8 kind, i32 name, i32 ref, f32 x, f32 z, i64 osm_id)
+  heights : u16 n, n*n * i16 centimetres above sea level, row-major from the south-west corner;
+            sample (a, b) sits at x = i*TILE + a*TILE/(n-1), z = j*TILE + b*TILE/(n-1)   (version 2+)
   line = u16 npts, npts * (f32 x, f32 z)
   poly = u16 nrings, nrings * line        # ring 0 is outer, rest are holes (unclosed)
 """
 import struct
 
-VERSION = 1
+VERSION = 2
+HN = 65  # height samples per side (8 m apart)
 
 ROAD_KINDS = ["other", "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified",
               "residential", "living_street", "service", "pedestrian", "footway", "cycleway",
@@ -34,6 +37,7 @@ class Tile:
     def __init__(self, i, j):
         self.i, self.j = i, j
         self.roads, self.rails, self.buildings, self.areas, self.stops = [], [], [], [], []
+        self.heights = None  # HN*HN floats in metres, row-major (b * HN + a)
 
 
 class _W:
@@ -85,6 +89,9 @@ def write(path, t):
     w.p("I", len(t.stops))
     for s in t.stops:
         w.p("Biiffq", s["kind"], w.s(s["name"]), w.s(s["ref"]), s["x"], s["z"], s["osm_id"])
+    hs = t.heights if t.heights is not None else [0.0] * (HN * HN)
+    w.p("H", HN)
+    w.parts.append(struct.pack(f"<{HN * HN}h", *(max(-32768, min(32767, round(h * 100))) for h in hs)))
 
     head = [b"GBGT", struct.pack("<Hhh", VERSION, t.i, t.j), struct.pack("<I", len(w.strings))]
     for text in w.strings:
@@ -144,5 +151,7 @@ def read(path):
     for _ in range(r.p("I")[0]):
         k, nm, rf, x, z, oid = r.p("Biiffq")
         t.stops.append(dict(kind=k, name=S(nm), ref=S(rf), x=x, z=z, osm_id=oid))
+    (hn,) = r.p("H")
+    t.heights = [v / 100 for v in r.p(f"{hn * hn}h")]
     assert r.o == len(r.d), "trailing bytes"
     return t

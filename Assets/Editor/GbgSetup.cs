@@ -66,6 +66,11 @@ public static class GbgSetup {
         L("signyellow", null, 1, H("F2C230"), .45f, .2f, 0, false);
         L("frame", null, 1, H("EDEBE4"), .4f, .15f, 0, false); L("frameshop", null, 1, H("2E3236"), .5f, .25f, 0, false);
         L("water", null, 1, H("35687A"), .9f, .8f, 1f, false);
+        // vehicles: white bodies tinted by vertex colour, dark glass, tyres
+        L("vehicle", null, 1, W, .75f, .5f, .35f, false, 2);
+        L("vglass", null, 1, H("20262C"), .92f, .7f, .7f, false);
+        L("tyre", null, 1, H("1C1C1E"), .2f, .08f, 0, false, 4);
+        L("lamp", null, 1, H("FFF4D8"), .5f, .2f, 0, false);
         AssetDatabase.LoadAssetAtPath<Material>($"{MatDir}/water.mat").SetFloat("_Wind", -1);
         // windows
         var ws = Shader.Find("City/Window");

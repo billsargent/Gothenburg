@@ -9,9 +9,11 @@ public class MeshBuf {
     readonly List<Vector3> v = new(), n = new(); readonly List<Vector2> u = new(); readonly List<Color32> c = new();
     readonly Dictionary<string, Sub> subs = new();
     public int VertexCount => v.Count;
+    /// Added to the y of every vertex written while set (used to stand a building or sign on the ground).
+    public float yOff;
 
     Sub S(string mat) { if (!subs.TryGetValue(mat, out var s)) subs[mat] = s = new Sub(); return s; }
-    int V(Vector3 p, Vector3 nn, Vector2 uv, Color32 col) { v.Add(p); n.Add(nn); u.Add(uv); c.Add(col); return v.Count - 1; }
+    int V(Vector3 p, Vector3 nn, Vector2 uv, Color32 col) { p.y += yOff; v.Add(p); n.Add(nn); u.Add(uv); c.Add(col); return v.Count - 1; }
 
     /// Quad a-b-c-d, wound so its front faces the side the corners appear clockwise from.
     public void Quad(string mat, Vector3 a, Vector3 b, Vector3 cc, Vector3 d, Vector2 ua, Vector2 ub, Vector2 uc, Vector2 ud, Color32 col) {

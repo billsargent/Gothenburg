@@ -23,7 +23,7 @@ public class BenchTmp : MonoBehaviour {
             var cam = w.cam.transform; w.player.frozen = true;
             cam.localRotation = Quaternion.Euler(4, 0, 0);
             yield return Shot($"{k}_{GbgWorld.Places[k].name}");
-            log.WriteLine($"{GbgWorld.Places[k].name}: pos {w.player.transform.position}, street '{w.Street}', {Time.realtimeSinceStartup - t1:0.0}s, tiles {w.Loaded}, fps {1 / Time.smoothDeltaTime:0}");
+            log.WriteLine($"{GbgWorld.Places[k].name}: pos {w.player.transform.position}, ground {Ground.At(w.player.transform.position.x, w.player.transform.position.z):0.0}, street '{w.Street}', {Time.realtimeSinceStartup - t1:0.0}s, tiles {w.Loaded}, fps {1 / Time.smoothDeltaTime:0}, transit {Transit.I.LiveCount}, cars {GbgWorld.I.GetComponent<Traffic>().Count}");
             w.player.frozen = false;
         }
         // aerial views over the centre
@@ -35,6 +35,27 @@ public class BenchTmp : MonoBehaviour {
         c.position = new Vector3(-350, 260, -900); c.rotation = Quaternion.Euler(28, 20, 0); yield return Shot("air_south");
         c.position = new Vector3(-1700, 180, 300); c.rotation = Quaternion.Euler(22, 110, 0); yield return Shot("air_river");
         c.position = new Vector3(-150, 60, -420); c.rotation = Quaternion.Euler(25, 10, 0); yield return Shot("low_centre");
+        var cn = Geo.World(57.7065706, 11.9672161); c.position = cn + new Vector3(10, Ground.At(cn.x, cn.z) + 22, -55); c.rotation = Quaternion.Euler(24, -10, 0); yield return Shot("brunnsparken_canal");
+        // tram curves at Järntorget, low and close
+        w.player.frozen = false; c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0);
+        w.GoTo(3); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(2);
+        w.player.frozen = true; c.SetParent(null);
+        var jt = Geo.World(57.69975, 11.95320); float jg = Ground.At(jt.x, jt.z);
+        c.position = new Vector3(jt.x - 45, jg + 14, jt.z - 45); c.rotation = Quaternion.Euler(18, 45, 0); yield return Shot("jarntorget_curve");
+        c.position = new Vector3(jt.x + 45, jg + 14, jt.z + 35); c.rotation = Quaternion.Euler(18, 225, 0); yield return Shot("jarntorget_curve2");
+        // vehicles at Brunnsparken, street level after traffic has filled in
+        c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); w.player.frozen = false;
+        w.GoTo(0); yield return null; while (w.player.frozen) yield return null; yield return new WaitForSeconds(20);
+        w.player.frozen = true; c.localRotation = Quaternion.Euler(6, -30, 0); yield return Shot("vehicles_brunnsparken");
+        log.WriteLine($"after 20 s at Brunnsparken: transit {Transit.I.LiveCount}, cars {GbgWorld.I.GetComponent<Traffic>().Count}, fps {1 / Time.smoothDeltaTime:0}");
+        // fly over the route 40 corridor
+        w.GoTo(8); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(8);
+        w.player.frozen = true; c.SetParent(null);
+        var kv = Geo.World(57.6967, 11.9870); c.position = kv + new Vector3(-250, 160, -300); c.rotation = Quaternion.Euler(28, 40, 0); yield return Shot("air_korsvagen");
+        w.player.frozen = false; c.SetParent(w.player.transform, false); c.localPosition = new Vector3(0, 1.64f, 0); c.localRotation = Quaternion.identity;
+        w.GoTo(9); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null; yield return new WaitForSeconds(8);
+        w.player.frozen = true; c.SetParent(null);
+        var ml = Geo.World(57.6589, 12.1165); c.position = ml + new Vector3(-300, 200, -350); c.rotation = Quaternion.Euler(30, 40, 0); yield return Shot("air_molnlycke");
         log.WriteLine("done"); log.Close();
         Application.Quit();
     }

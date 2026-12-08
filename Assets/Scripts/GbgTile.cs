@@ -6,7 +6,7 @@ using UnityEngine;
 /// Reader for the binary tiles written by tools/gbg-pipeline (layout documented in gbgtile.py).
 /// Coordinates are metres from Brunnsparken: x = east, z = north.
 public class GbgTile {
-    public const int Version = 1;
+    public const int Version = 2;
     public static readonly string[] RoadKinds = { "other", "motorway", "trunk", "primary", "secondary", "tertiary", "unclassified", "residential", "living_street", "service", "pedestrian", "footway", "cycleway", "path", "steps", "track" };
     public static readonly string[] RailKinds = { "other", "tram", "rail", "light_rail", "subway", "narrow_gauge" };
     public static readonly string[] AreaKinds = { "other", "water", "park", "grass", "wood", "residential", "commercial", "industrial", "railway", "plaza", "beach", "cemetery", "parking", "sports", "rock" };
@@ -26,6 +26,18 @@ public class GbgTile {
     public readonly List<Building> buildings = new();
     public readonly List<Area> areas = new();
     public readonly List<Stop> stops = new();
+    /// Ground heights in metres on an hn x hn grid over the tile (row-major from the south-west corner).
+    public int hn; public float[] heights;
+
+    /// Bilinear ground height at world x, z (clamped to this tile).
+    public float Height(float x, float z) {
+        if (heights == null) return 0;
+        float s = (hn - 1) / 512f;
+        float fx = Mathf.Clamp((x - i * 512f) * s, 0, hn - 1.001f), fz = Mathf.Clamp((z - j * 512f) * s, 0, hn - 1.001f);
+        int a = (int)fx, b = (int)fz; fx -= a; fz -= b;
+        float h00 = heights[b * hn + a], h10 = heights[b * hn + a + 1], h01 = heights[(b + 1) * hn + a], h11 = heights[(b + 1) * hn + a + 1];
+        return Mathf.Lerp(Mathf.Lerp(h00, h10, fx), Mathf.Lerp(h01, h11, fx), fz);
+    }
 
     public static GbgTile Read(byte[] data) {
         using var r = new BinaryReader(new MemoryStream(data));
@@ -48,6 +60,8 @@ public class GbgTile {
         for (int k = 0; k < c; k++) t.areas.Add(new Area { kind = r.ReadByte(), name = S(r.ReadInt32()), rings = Poly() });
         c = r.ReadUInt32();
         for (int k = 0; k < c; k++) t.stops.Add(new Stop { kind = r.ReadByte(), name = S(r.ReadInt32()), @ref = S(r.ReadInt32()), p = new Vector2(r.ReadSingle(), r.ReadSingle()), osmId = r.ReadInt64() });
+        t.hn = r.ReadUInt16(); t.heights = new float[t.hn * t.hn];
+        for (int k = 0; k < t.heights.Length; k++) t.heights[k] = r.ReadInt16() / 100f;
         if (r.BaseStream.Position != data.Length) throw new IOException("trailing bytes in tile");
         return t;
     }
