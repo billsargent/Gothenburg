@@ -1,0 +1,150 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+/// Map audit (#32): run with AgentScripts/bench.sh AgentScripts/MapAudit.cs.txt. Loads every tile in turn and
+/// writes AgentScripts/audit.csv (next to the player build) with one line per problem found:
+///   intrude  something standing in a road's driving surface, 0.3 to 3.2 m above it (pole, lamp, sign, shelter,
+///            tree, building corner, bridge pier); detail = the mesh it belongs to
+///   poke     terrain above a road's surface (the ground shows through the road); detail = by how much
+///   hole     nothing solid under a road within 3 m (you would fall through)
+///   gap      the ground more than 0.5 m below a road that is not a bridge (the road floats)
+///   steep    terrain steeper than 55 degrees on land (its texture stretches), sampled every 8 m
+///   material a renderer with a missing or broken material
+/// Then: python tools/gbg-pipeline/auditmap.py draws them on a map of all tiles.
+public class BenchTmp : MonoBehaviour {
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Boot() { if (System.Environment.CommandLine.Contains("-bench")) new GameObject("bench").AddComponent<BenchTmp>(); }
+
+    StreamWriter log, csv;
+    readonly HashSet<string> seen = new(); // one line per problem kind, mesh and 2 m cell
+
+    IEnumerator Start() {
+        var dir = Path.Combine(Application.dataPath, "..", "AgentScripts"); Directory.CreateDirectory(dir);
+        log = new StreamWriter(Path.Combine(dir, "log.txt")) { AutoFlush = true };
+        csv = new StreamWriter(Path.Combine(dir, "audit.csv")) { AutoFlush = true };
+        csv.WriteLine("kind,x,z,detail");
+        Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
+        var w = GbgWorld.I; while (!w.Ready) yield return null;
+        yield return new WaitForSeconds(3);
+        TitleScreen.I.Begin(0); yield return null; while (w.player.frozen) yield return null; while (w.Busy) yield return null;
+        if (Transit.I) Transit.I.enabled = false; // no vehicles: only the map itself is audited
+        var tr = Object.FindFirstObjectByType<Traffic>(); if (tr) tr.enabled = false;
+
+        var idx = JsonUtility.FromJson<Index>(File.ReadAllText(Path.Combine(Application.streamingAssetsPath, "gbg", "index.json")));
+        var order = idx.tiles.OrderBy(t => t.j).ThenBy(t => (t.j % 2 == 0 ? 1 : -1) * t.i).ToList(); // back and forth, row by row
+        var loadedF = typeof(GbgWorld).GetField("loaded", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
+        var totals = new Dictionary<string, int>(); int done = 0; float t0 = Time.realtimeSinceStartup;
+        foreach (var ti in order) {
+            if (ti.roads == 0) continue;
+            var c = new Vector3(ti.i * 512 + 256, 0, ti.j * 512 + 256);
+            w.player.frozen = false; w.player.Teleport(new Vector3(c.x, Ground.Land(c.x, c.z) + 2, c.z), 0);
+            float tw = Time.realtimeSinceStartup; yield return null;
+            while ((!w.IsLoaded(c) || w.Busy) && Time.realtimeSinceStartup - tw < 90) yield return null;
+            w.player.frozen = true;
+            var loaded = (IDictionary)loadedF.GetValue(w);
+            if (!loaded.Contains((ti.i, ti.j))) { log.WriteLine($"tile {ti.i},{ti.j}: not loaded"); continue; }
+            var res = (TileBuilder.Result)loaded[(ti.i, ti.j)];
+            var counts = Audit(res);
+            foreach (var kv in counts) totals[kv.Key] = (totals.TryGetValue(kv.Key, out var n) ? n : 0) + kv.Value;
+            log.WriteLine($"tile {ti.i},{ti.j}: " + string.Join(", ", counts.Select(kv => $"{kv.Key} {kv.Value}")));
+            done++;
+        }
+        log.WriteLine($"audited {done} tiles in {Time.realtimeSinceStartup - t0:0} s: " + string.Join(", ", totals.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key} {kv.Value}")));
+        log.WriteLine("done"); log.Close(); csv.Close();
+        Application.Quit();
+    }
+
+    [System.Serializable] class Index { public TileInfo[] tiles; }
+    [System.Serializable] class TileInfo { public int i, j, roads; }
+
+    void Hit(Dictionary<string, int> counts, string kind, Vector3 p, string detail, float cell = 2) {
+        string what = kind is "intrude" or "material" ? detail.Split(' ')[0] : ""; // amounts don't make a new problem
+        string key = $"{kind}|{what}|{Mathf.RoundToInt(p.x / cell)}|{Mathf.RoundToInt(p.z / cell)}";
+        if (!seen.Add(key)) return;
+        counts[kind] = (counts.TryGetValue(kind, out var n) ? n : 0) + 1;
+        csv.WriteLine($"{kind},{p.x:0.0},{p.z:0.0},{detail}");
+    }
+
+    Dictionary<string, int> Audit(TileBuilder.Result res) {
+        var counts = new Dictionary<string, int>();
+        // road pieces by 8 m cell
+        var segs = new List<(Vector3 a, Vector3 b, float half)>(); var segKind = new List<string>(); var cells = new Dictionary<(int, int), List<int>>();
+        foreach (var l in res.lanes) for (int k = 0; k + 1 < l.pts.Length; k++) {
+            int si = segs.Count; segs.Add((l.pts[k], l.pts[k + 1], l.width * .5f)); segKind.Add(l.kind);
+            float r = l.width * .5f;
+            int x0 = Mathf.FloorToInt((Mathf.Min(l.pts[k].x, l.pts[k + 1].x) - r) / 8), x1 = Mathf.FloorToInt((Mathf.Max(l.pts[k].x, l.pts[k + 1].x) + r) / 8);
+            int z0 = Mathf.FloorToInt((Mathf.Min(l.pts[k].z, l.pts[k + 1].z) - r) / 8), z1 = Mathf.FloorToInt((Mathf.Max(l.pts[k].z, l.pts[k + 1].z) + r) / 8);
+            for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++) { if (!cells.TryGetValue((x, z), out var li)) cells[(x, z)] = li = new(); li.Add(si); }
+        }
+        // the road surface under p (the piece whose surface is nearest below or at p), or NaN off the roads
+        string under = "";
+        float RoadY(Vector3 p, float margin) {
+            under = "";
+            if (!cells.TryGetValue((Mathf.FloorToInt(p.x / 8), Mathf.FloorToInt(p.z / 8)), out var li)) return float.NaN;
+            float best = float.NaN;
+            foreach (int si in li) {
+                var (a, b, half) = segs[si]; var ab = new Vector2(b.x - a.x, b.z - a.z); float L2 = ab.sqrMagnitude; if (L2 < 1e-4f) continue;
+                float t = Mathf.Clamp01(Vector2.Dot(new Vector2(p.x - a.x, p.z - a.z), ab) / L2);
+                var q = new Vector2(a.x, a.z) + ab * t; if ((new Vector2(p.x, p.z) - q).sqrMagnitude > (half - margin) * (half - margin)) continue;
+                float y = Mathf.Lerp(a.y, b.y, t); if (y > p.y + .05f) continue;
+                if (float.IsNaN(best) || y > best) { best = y; under = segKind[si]; }
+            }
+            return best;
+        }
+        // 1. things standing in the driving surface
+        foreach (var mf in res.go.GetComponentsInChildren<MeshFilter>()) {
+            if (mf.name is "roads" or "water" or "windows" || mf.sharedMesh == null) continue;
+            var m = mf.transform.localToWorldMatrix; var vs = mf.sharedMesh.vertices;
+            for (int k = 0; k < vs.Length; k++) {
+                var p = m.MultiplyPoint3x4(vs[k]); float y = RoadY(p, .3f);
+                if (!float.IsNaN(y) && p.y - y > .3f && p.y - y < 3.2f) Hit(counts, "intrude", p, $"{mf.name} {under} {p.y - y:0.0}");
+            }
+        }
+        var trees = res.go.GetComponent<TreeSet>();
+        if (trees != null) {
+            var all = typeof(TreeSet).GetField("all", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)?.GetValue(trees) as IEnumerable;
+            if (all != null) foreach (var o in all) {
+                var p = (Vector3)o.GetType().GetField("Item2").GetValue(o); float y = RoadY(p + Vector3.up * .5f, .3f);
+                if (!float.IsNaN(y)) Hit(counts, "intrude", p, $"tree {under} 0");
+            }
+        }
+        // 2. along each road: the ground under it
+        var terr = res.terrain; float ty = terr ? terr.transform.position.y : 0;
+        foreach (var (a, b, half) in segs) {
+            float len = Vector2.Distance(new Vector2(a.x, a.z), new Vector2(b.x, b.z)); int n = Mathf.Max(1, Mathf.CeilToInt(len / 2));
+            var side = new Vector3(b.z - a.z, 0, a.x - b.x).normalized;
+            for (int q = 0; q <= n; q++) {
+                var c = Vector3.Lerp(a, b, q / (float)n);
+                foreach (float o in new[] { 0f, half - .4f, -(half - .4f) }) {
+                    var p = c + side * o;
+                    if (terr) {
+                        float th = terr.SampleHeight(p) + ty;
+                        if (th > p.y + .12f) Hit(counts, "poke", p, $"{th - p.y:0.0}");
+                    }
+                    if (o != 0) continue;
+                    if (!Physics.Raycast(p + Vector3.up * 1, Vector3.down, out var hit, 4)) Hit(counts, "hole", p, "");
+                    else if (hit.point.y < p.y - .5f && hit.collider.name != "bridges") Hit(counts, "gap", p, $"{p.y - hit.point.y:0.0}");
+                }
+            }
+        }
+        // 3. steep land, where the terrain texture stretches
+        if (terr) {
+            var td = terr.terrainData; var org = terr.transform.position;
+            for (float x = 4; x < 512; x += 8) for (float z = 4; z < 512; z += 8) {
+                float s = td.GetSteepness(x / 512f, z / 512f);
+                var p = new Vector3(org.x + x, 0, org.z + z);
+                if (s > 55 && Ground.Land(p.x, p.z) > .2f) Hit(counts, "steep", p, $"{s:0}", 8);
+            }
+        }
+        // 4. materials
+        foreach (var r in res.go.GetComponentsInChildren<Renderer>()) {
+            var mats = r.sharedMaterials;
+            for (int k = 0; k < mats.Length; k++)
+                if (mats[k] == null || mats[k].shader == null || mats[k].shader.name.Contains("Error")) Hit(counts, "material", r.bounds.center, $"{r.name}#{k}");
+        }
+        return counts;
+    }
+}
