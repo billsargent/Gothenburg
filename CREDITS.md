@@ -7,3 +7,5 @@
 - **Businesses and shop names** (including Nordstan's indoor shops and streets) come from OpenStreetMap (ODbL). Shop names appear only as text on signs, with no logos.
 - **Surface textures** come from Poly Haven (polyhaven.com) and are CC0: brick, plaster, sandstone, planks, wall and floor tiles, roof tiles, asphalt, paving, gravel, grass and sand.
 - **Shaders** `City/Lit` and `City/Window` are reused from the author's own project, A Long Way Home.
+- **Car models** (hatchback, SUV, pickup, Prius) come from Open Robotics' Gazebo Fuel and are CC0.
+- **Tree models** (birch, pine and broadleaf trees) are by Quaternius (via OpenGameArt) and are CC0.

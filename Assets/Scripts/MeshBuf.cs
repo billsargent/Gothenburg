@@ -61,14 +61,14 @@ public class MeshBuf {
     public bool Empty => v.Count == 0;
 
     /// Build into a child GameObject. Materials come from Mats by name.
-    public GameObject Build(Transform parent, string name, bool shadows = true, bool collider = false) {
+    public GameObject Build(Transform parent, string name, bool shadows = true, bool collider = false, bool tangents = true) {
         if (v.Count == 0) return null;
         var go = new GameObject(name); go.transform.SetParent(parent, false);
         var m = new Mesh { name = name, indexFormat = v.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
         m.SetVertices(v); m.SetNormals(n); m.SetUVs(0, u); m.SetColors(c);
         var mats = new List<Material>(); m.subMeshCount = subs.Count; int k = 0;
         foreach (var kv in subs) { m.SetTriangles(kv.Value.i, k++, false); mats.Add(Mats.Get(kv.Key)); }
-        m.RecalculateBounds(); m.RecalculateTangents();
+        m.RecalculateBounds(); if (tangents) m.RecalculateTangents(); // only normal-mapped materials need them
         go.AddComponent<MeshFilter>().sharedMesh = m;
         var mr = go.AddComponent<MeshRenderer>(); mr.sharedMaterials = mats.ToArray();
         mr.shadowCastingMode = shadows ? ShadowCastingMode.On : ShadowCastingMode.Off;

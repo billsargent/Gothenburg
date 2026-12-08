@@ -43,6 +43,8 @@ public static class Geo {
         return c;
     }
 
+    /// Distance from p to the nearest edge of a closed ring.
+    public static float SegDistRing(Vector2[] r, Vector2 p) { float d = float.MaxValue; for (int k = 0, m = r.Length - 1; k < r.Length; m = k++) d = Mathf.Min(d, SegDist(p, r[m], r[k])); return d; }
     public static float SegDist(Vector2 p, Vector2 a, Vector2 b) {
         var ab = b - a; float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / Mathf.Max(1e-6f, ab.sqrMagnitude)); return Vector2.Distance(p, a + ab * t);
     }
