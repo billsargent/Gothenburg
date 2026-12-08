@@ -141,7 +141,7 @@ public class GbgWorld : MonoBehaviour {
             var pp = player.transform.position; var c = new Vector2(pp.x, pp.z);
             // nearest missing tile within the load radius
             (int, int)? best = null; float bd = float.MaxValue;
-            foreach (var key in wanted) if (!loaded.ContainsKey(key) && entries.ContainsKey(key)) { best = key; break; }
+            foreach (var key in wanted) if (!loaded.ContainsKey(key) && entries.ContainsKey(key)) { float d = DistToTile(c, key); if (d < bd) { bd = d; best = key; } } // nearest first
             if (best.HasValue) { yield return LoadTile(best.Value); continue; }
             foreach (var key in entries.Keys) {
                 if (loaded.ContainsKey(key)) continue;
