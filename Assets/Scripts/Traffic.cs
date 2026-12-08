@@ -14,13 +14,13 @@ public class Traffic : MonoBehaviour {
     public int target = 60; public float spawnMin = 90, spawnMax = 380, despawn = 480;
 
     class Edge {
-        public int from, to, lanes; public Vector3 a, b; public float len, width, speed; public bool oneway; public Vector3 dir, right; public ((int, int), (int, int)) key;
+        public int from, to, lanes; public Vector3 a, b; public float len, width, speed; public bool oneway, ring; public Vector3 dir, right; public ((int, int), (int, int)) key;
         public List<Mark> marks; // pedestrian lights, zebra crossings and tram tracks along the piece, by distance s from a
     }
     enum MarkKind { PedLight, Zebra, Tram }
     class Mark { public float s; public MarkKind kind; public int sig = -1; public Vector3 p; }
     /// A junction: a road point where three or more road pieces meet. 'signal' is its traffic light controller, or -1.
-    class Node { public Vector3 p; public float major; public int signal = -1; public readonly List<Edge> into = new(); }
+    class Node { public Vector3 p; public float major; public bool ring; public int signal = -1; public readonly List<Edge> into = new(); }
     /// A traffic light controller: the junction points within 30 m of each other switched together (big ones in four
     /// phases with left-turn arrows), or a pedestrian light on its own. A head is a pole at a stop line.
     class Signal { public Vector3 p; public Vector2 axis; public float phase; public bool big, ped; public readonly List<(int node, Edge e, Vector3 line)> heads = new(); }
@@ -107,11 +107,11 @@ public class Traffic : MonoBehaviour {
             if (!arms.TryGetValue(a, out var s)) arms[a] = s = new(); s.Add(b);
             armSpeed.TryGetValue(a, out var m); armSpeed[a] = Mathf.Max(m, sp);
         }
-        void Add(int f, int t, Vector3 a, Vector3 b, float w, float sp, bool ow) {
+        void Add(int f, int t, Vector3 a, Vector3 b, float w, float sp, bool ow, bool ring = false) {
             var key = (K(a), K(b));
             if (f == t || gr.byPos.ContainsKey(key)) return;
             var d = b - a; float l = new Vector2(d.x, d.z).magnitude; if (l < .05f) return;
-            var e = new Edge { from = f, to = t, a = a, b = b, len = l, width = w, speed = sp, oneway = ow, dir = d / d.magnitude, key = key, lanes = LanesOf(w, ow) };
+            var e = new Edge { from = f, to = t, a = a, b = b, len = l, width = w, speed = sp, oneway = ow, ring = ring, dir = d / d.magnitude, key = key, lanes = LanesOf(w, ow) };
             e.right = Vector3.Cross(Vector3.up, new Vector3(d.x, 0, d.z)).normalized;
             gr.edges.Add(e); gr.byPos[key] = e;
             if (!gr.outOf.TryGetValue(f, out var list)) gr.outOf[f] = list = new(); list.Add(e);
@@ -121,12 +121,13 @@ public class Traffic : MonoBehaviour {
             for (int k = 0; k + 1 < lane.pts.Length; k++) {
                 int a = Node(lane.pts[k]), b = Node(lane.pts[k + 1]);
                 Arm(a, b, sp); Arm(b, a, sp);
-                Add(a, b, lane.pts[k], lane.pts[k + 1], lane.width, sp, lane.oneway);
+                Add(a, b, lane.pts[k], lane.pts[k + 1], lane.width, sp, lane.oneway, lane.ring);
                 if (!lane.oneway) Add(b, a, lane.pts[k + 1], lane.pts[k], lane.width, sp, lane.oneway);
             }
         }
         foreach (var kv in arms) if (kv.Value.Count >= 3) gr.junctions[kv.Key] = new Node { p = pos[kv.Key], major = armSpeed[kv.Key] };
-        foreach (var e in gr.edges) if (gr.junctions.TryGetValue(e.to, out var n)) n.into.Add(e);
+        foreach (var e in gr.edges) if (gr.junctions.TryGetValue(e.to, out var n)) { n.into.Add(e); n.ring |= e.ring; }
+        foreach (var e in gr.edges) if (e.ring && gr.junctions.TryGetValue(e.from, out var n)) n.ring = true;
 
         // edges by 40 m cell, for placing the lights, crossings and tram tracks on them
         var cells = new Dictionary<(int, int), List<Edge>>();
@@ -151,20 +152,36 @@ public class Traffic : MonoBehaviour {
         }
 
         // traffic lights: OSM maps a signal on each way into a junction, up to some 35 m out (or on the junction
-        // itself); a junction of streets (not service roads) with one that close has lights. Where nothing is mapped
-        // (tiles without the controls), junctions where at least two arms are main streets (tertiary or bigger).
+        // itself). Each signal lights the one junction it belongs to: of the street junctions within 35 m, the one
+        // whose cross street is biggest (the third-fastest way in), then the nearest. Roundabouts never get lights.
+        // Where nothing is mapped (tiles without the controls), junctions of two main streets (secondary or bigger).
         bool mapped = false; foreach (var (_, k) in controls) if (k == "highway=traffic_signals") { mapped = true; break; }
+        // the ways at a junction point, in or out (split carriageways meet a point one way only), fastest first
+        List<float> Ways(int id) {
+            var by = new Dictionary<int, float>(); var n = gr.junctions[id];
+            foreach (var e in n.into) by[e.from] = Mathf.Max(by.GetValueOrDefault(e.from), e.speed);
+            if (gr.outOf.TryGetValue(id, out var outs)) foreach (var e in outs) by[e.to] = Mathf.Max(by.GetValueOrDefault(e.to), e.speed);
+            var sp = new List<float>(by.Values); sp.Sort((x, y) => y.CompareTo(x)); return sp;
+        }
         var sigNodes = new List<int>();
-        foreach (var kv in gr.junctions) {
-            if (kv.Value.into.Count < 3) continue;
-            if (mapped) {
-                int streets = 0; foreach (var e in kv.Value.into) if (e.speed >= 9) streets++;
-                if (streets < 2) continue;
-                var jp = new Vector2(kv.Value.p.x, kv.Value.p.z);
-                foreach (var (p, k) in controls) if (k == "highway=traffic_signals" && (p - jp).sqrMagnitude < 35 * 35) { sigNodes.Add(kv.Key); break; }
-            } else {
-                int big = 0; foreach (var e in kv.Value.into) if (e.speed >= 11 && e.speed < 20) big++;
-                if (big >= 2) sigNodes.Add(kv.Key);
+        if (mapped) {
+            foreach (var (p, k) in controls) {
+                if (k != "highway=traffic_signals") continue;
+                int best = -1; float bc = -1, bd = 0;
+                foreach (var kv in gr.junctions) {
+                    var n = kv.Value; if (n.ring) continue;
+                    float d = (new Vector2(n.p.x, n.p.z) - p).sqrMagnitude; if (d > 35 * 35) continue;
+                    var ways = Ways(kv.Key); if (ways.Count < 3 || ways[1] < 9) continue; // two streets at least
+                    float cr = ways[2];
+                    if (cr > bc || (cr == bc && d < bd)) { best = kv.Key; bc = cr; bd = d; }
+                }
+                if (best >= 0 && !sigNodes.Contains(best)) sigNodes.Add(best);
+            }
+        } else {
+            foreach (var kv in gr.junctions) {
+                if (kv.Value.ring) continue;
+                int big = 0; foreach (float sp in Ways(kv.Key)) if (sp >= 13 && sp < 20) big++;
+                if (big >= 3) sigNodes.Add(kv.Key);
             }
         }
         foreach (int id in sigNodes) {
@@ -334,7 +351,17 @@ public class Traffic : MonoBehaviour {
 
     /// Is a car on a bigger road than inE approaching junction j within 'reach' metres?
     bool MajorComing(Car c, int j, Edge inE, float reach) {
-        var n = g.junctions[j]; if (inE.speed >= n.major) return false;
+        var n = g.junctions[j];
+        if (n.ring) { // a roundabout: those on it go first, whatever the roads' size
+            if (inE.ring) return false;
+            foreach (var o in cars) {
+                if (o == c || !o.e.ring) continue;
+                var d = n.p - o.pos; if (d.sqrMagnitude > 25 * 25 || Vector3.Dot(d, o.fwd) < 0) continue;
+                return true;
+            }
+            return false;
+        }
+        if (inE.speed >= n.major) return false;
         foreach (var o in cars) {
             if (o == c || o.e.speed <= inE.speed) continue;
             var d = n.p - o.pos; if (d.sqrMagnitude > reach * reach || Vector3.Dot(d, o.fwd) < 0) continue;

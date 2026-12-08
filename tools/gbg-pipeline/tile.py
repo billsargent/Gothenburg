@@ -59,9 +59,13 @@ def road_of(tags):
     lanes = int(num(tags.get("lanes"), 0) or 0)
     width = num(tags.get("width")) or (lanes * 3.25 if lanes and kind not in ("footway", "cycleway", "path") else None) \
         or ROAD_WIDTH[kind]
+    # roundabouts are one-way even where the way carries no oneway tag
+    ring = tags.get("junction") in ("roundabout", "circular") and tags.get("oneway") != "no"
     flags = (G.F_BRIDGE if tags.get("bridge", "no") != "no" else 0) \
         | (G.F_TUNNEL if tags.get("tunnel", "no") not in ("no", "building_passage") else 0) \
-        | (G.F_ONEWAY if tags.get("oneway") in ("yes", "1", "-1") or hw in ("motorway", "motorway_link") else 0)         | (G.F_INDOOR if hw == "corridor" or tags.get("indoor", "no") != "no" or tags.get("covered") == "yes" else 0)
+        | (G.F_ONEWAY if tags.get("oneway") in ("yes", "1", "-1") or hw in ("motorway", "motorway_link") or ring else 0) \
+        | (G.F_ROUNDABOUT if ring else 0) \
+        | (G.F_INDOOR if hw == "corridor" or tags.get("indoor", "no") != "no" or tags.get("covered") == "yes" else 0)
     return dict(kind=G.ROAD_KINDS.index(kind), flags=flags, layer=layer(tags), lanes=min(lanes, 255),
                 width=float(width), name=tags.get("name") or tags.get("ref"))
 

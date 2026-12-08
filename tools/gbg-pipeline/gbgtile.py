@@ -35,7 +35,7 @@ AREA_KINDS = ["other", "water", "park", "grass", "wood", "residential", "commerc
 ROOF_KINDS = ["flat", "gabled", "hipped", "pyramidal", "skillion", "dome", "mansard", "gambrel", "other"]
 STOP_KINDS = ["other", "tram", "bus", "ferry", "rail"]
 
-F_BRIDGE, F_TUNNEL, F_ONEWAY, F_AREA, F_INDOOR = 1, 2, 4, 8, 16
+F_BRIDGE, F_TUNNEL, F_ONEWAY, F_AREA, F_INDOOR, F_ROUNDABOUT = 1, 2, 4, 8, 16, 32
 P_INDOOR = 1
 
 
