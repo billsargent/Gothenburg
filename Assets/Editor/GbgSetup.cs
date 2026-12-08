@@ -112,12 +112,14 @@ public static class GbgSetup {
             l.diffuseRemapMax = new Vector4(tint.r, tint.g, tint.b, 1); l.smoothness = .1f; l.metallic = 0;
             if (fresh) AssetDatabase.CreateAsset(l, path); else EditorUtility.SetDirty(l);
         }
-        TL("pave", "concrete_pavement", 3, new Color(1.15f, 1.15f, 1.18f));
-        TL("grass", "leafy_grass", 3, new Color(.85f, .95f, .7f));
-        TL("cobble", "pavement_02", 3, W);
-        TL("gravel", "gravel_road", 3.5f, W);
-        TL("sand", "coast_sand_01", 4, W);
-        TL("rock", "large_sandstone_blocks_01", 2.5f, new Color(.8f, .78f, .75f));
+        // the source textures are all warm and beige: the tints pull them to grey paving, green grass and grey granite
+        TL("pave", "concrete_pavement", 3, new Color(.98f, 1.07f, 1.22f));
+        TL("grass", "leafy_grass", 3, new Color(.6f, .95f, .62f));
+        TL("cobble", "pavement_02", 3, new Color(.88f, .98f, 1.1f));
+        TL("gravel", "gravel_road", 3.5f, new Color(1.05f, 1.3f, 1.6f));
+        TL("sand", "coast_sand_01", 4, new Color(1.25f, 1.25f, 1.2f));
+        TL("rock", "gray_rocks", 4, new Color(1.02f, 1.08f, 1.24f));
+        TL("moss", "leafy_grass", 2.5f, new Color(.5f, .72f, .48f));
         AssetDatabase.SaveAssets(); AssetDatabase.Refresh();
         Debug.Log("Gbg: materials and terrain layers built");
     }
