@@ -182,6 +182,54 @@ public static class VehicleMeshes {
         Wheels(b, 1.0f, .33f, .25f, L * .3f, -L * .3f);
     }
 
+    // ---------------------------------------------------------------- passengers
+    /// Seat positions (seat surface, middle of one person's place) of a bus and of a tram section, matching the seat
+    /// rows Shell lays out: two places per double seat.
+    public static readonly Vector3[] BusSeats = Seats(12f, 2.55f, .38f, 9, new[] { 12f * .5f - 2.6f, -12f * .5f + 3.2f }, .62f);
+    public static readonly Vector3[] TramSeats = Seats(10f, 2.65f, .4f, 8, null, .62f);
+    static Vector3[] Seats(float L, float W, float floorY, int seatRows, float[] arches, float ra) {
+        var l = new List<Vector3>(); float hw = W * .5f, pitch = .85f, z0 = -(seatRows - 1) * pitch * .5f;
+        for (int r = 0; r < seatRows; r++) {
+            float z = z0 + r * pitch; bool overWheel = false;
+            if (arches != null) foreach (float zc in arches) if (Mathf.Abs(z - zc) < ra + .35f) overWheel = true;
+            if (overWheel) continue;
+            foreach (float sx in new[] { -1f, 1f }) foreach (float px in new[] { -.22f, .22f }) l.Add(new Vector3(sx * (hw - .55f) + px, floorY + .5f, z + .02f));
+        }
+        return l.ToArray();
+    }
+
+    static readonly Color32[] Jackets = { new(30, 34, 40, 255), new(60, 66, 74, 255), new(120, 30, 34, 255), new(30, 60, 110, 255), new(190, 170, 140, 255), new(40, 90, 60, 255), new(200, 200, 196, 255), new(160, 90, 40, 255), new(90, 50, 110, 255), new(220, 180, 40, 255) };
+    static readonly Color32[] Trousers = { new(28, 30, 36, 255), new(40, 55, 90, 255), new(70, 70, 74, 255), new(120, 104, 80, 255), new(20, 20, 22, 255) };
+    static readonly Color32[] Skins = { new(240, 205, 180, 255), new(224, 180, 150, 255), new(190, 140, 105, 255), new(140, 95, 65, 255), new(95, 65, 45, 255) };
+    static readonly Color32[] Hairs = { new(40, 30, 22, 255), new(90, 60, 35, 255), new(200, 170, 110, 255), new(150, 150, 150, 255), new(20, 18, 18, 255), new(140, 60, 30, 255) };
+    public const int PersonVariants = 40;
+
+    /// A plain figure facing +z. Seated: the origin is on the seat under the hips, feet on the floor half a metre
+    /// below. Standing: the origin is between the feet.
+    public static void Person(MeshBuf b, bool seated, int variant) {
+        uint h = (uint)variant * 2654435761u;
+        Color32 jk = Jackets[h % Jackets.Length], tr = Trousers[(h >> 8) % Trousers.Length], sk = Skins[(h >> 12) % Skins.Length], hr = Hairs[(h >> 16) % Hairs.Length], shoe = new(25, 25, 28, 255);
+        float tall = .92f + ((h >> 20) % 16) / 100f; // 0.92 to 1.07
+        if (seated) {
+            Box(b, "vehicle", new Vector3(0, .08f, .2f), new Vector3(.34f, .15f, .42f), tr);       // thighs
+            Box(b, "vehicle", new Vector3(0, -.22f, .4f), new Vector3(.3f, .45f, .13f), tr);       // shins
+            Box(b, "vehicle", new Vector3(0, -.46f, .46f), new Vector3(.3f, .08f, .22f), shoe);
+            Box(b, "vehicle", new Vector3(0, .42f * tall, -.02f), new Vector3(.4f, .56f * tall, .24f), jk); // body
+            foreach (float sx in new[] { -1f, 1f }) Box(b, "vehicle", new Vector3(sx * .24f, .36f * tall, .1f), new Vector3(.1f, .42f * tall, .14f), jk);
+            Box(b, "vehicle", new Vector3(0, .84f * tall, 0), new Vector3(.2f, .24f, .22f), sk);   // head
+            Box(b, "vehicle", new Vector3(0, .84f * tall + .13f, -.01f), new Vector3(.21f, .06f, .23f), hr);
+        } else {
+            foreach (float sx in new[] { -1f, 1f }) {
+                Box(b, "vehicle", new Vector3(sx * .1f, .43f * tall, 0), new Vector3(.14f, .86f * tall, .16f), tr);
+                Box(b, "vehicle", new Vector3(sx * .1f, .04f, .04f), new Vector3(.14f, .08f, .26f), shoe);
+                Box(b, "vehicle", new Vector3(sx * .26f, 1.12f * tall, 0), new Vector3(.1f, .6f * tall, .12f), jk);
+            }
+            Box(b, "vehicle", new Vector3(0, 1.14f * tall, 0), new Vector3(.42f, .6f * tall, .24f), jk);
+            Box(b, "vehicle", new Vector3(0, 1.58f * tall, 0), new Vector3(.2f, .24f, .22f), sk);
+            Box(b, "vehicle", new Vector3(0, 1.58f * tall + .13f, -.01f), new Vector3(.21f, .06f, .23f), hr);
+        }
+    }
+
     /// Line number on a dark plate, readable from the outside of the face it sits on.
     static void Sign(MeshBuf b, Vector3 c, string line, bool backFace = false) {
         Box(b, "signstop", c, new Vector3(1.1f, .42f, .04f), Color.white);
