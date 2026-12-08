@@ -30,6 +30,7 @@ LIMIT = {"motorway": .06, "trunk": .07, "primary": .10, "secondary": .11, "terti
          "residential": .17, "living_street": .17, "service": .18, "pedestrian": .18, "footway": .25, "cycleway": .15,
          "path": .30, "track": .25, "other": .20, "tram": .075, "rail": .045, "light_rail": .075}
 CAP = {"tram": .07, "light_rail": .07, "rail": .04}
+ROAD_CAP = {"motorway": .055, "trunk": .065, "primary": .09}  # TileBuilder.RoadCap
 SKIP = {"steps"}
 
 
@@ -101,6 +102,12 @@ def line_heights(w, pts, bridge, cap, pa=False, pb=False, deck=None):
             line = a + (b - a) * (arc[k] / arc[-1] if arc[-1] else 0)
             clear = min(-.6 + 2.4, line + .08 * min(arc[k], arc[-1] - arc[k]))  # TileBuilder: deck clearance
             out.append(max(line, clear, raw[k]))
+        # ground poking up through the deck lifts it, but only as a hump within the grade (TileBuilder.LineHeights)
+        g = cap or .08
+        for k in range(1, n - 1):
+            out[k] = max(out[k], out[k - 1] - g * (arc[k] - arc[k - 1]))
+        for k in range(n - 2, 0, -1):
+            out[k] = max(out[k], out[k + 1] - g * (arc[k + 1] - arc[k]))
         return out, arc, raw
     h = []
     for k in range(n):
@@ -210,7 +217,7 @@ def main():
         bridge = bool(flags & G.F_BRIDGE)
         deck = decks.get(id(pts)) if bridge else None
         d = densify(pts)
-        res = line_heights(w, d, bridge, CAP.get(kind, 0) if cls == "rail" else 0,
+        res = line_heights(w, d, bridge, CAP.get(kind, 0) if cls == "rail" else ROAD_CAP.get(kind, 0),
                            not bridge and pkey(key, pts[0]) in portals, not bridge and pkey(key, pts[-1]) in portals, deck)
         if res is None:
             continue

@@ -87,7 +87,7 @@ public static partial class TileBuilder {
             }
             bool bridge = (r.flags & GbgTile.FBridge) != 0;
             var buf = bridge ? bridges : roads;
-            var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, y + .04f, 0, portals.Contains(Key(r.pts[0])), portals.Contains(Key(r.pts[^1])), r.h0, r.h1);
+            var pts = Densify(r.pts, 5); var hs = LineHeights(pts, bridge, y + .04f, RoadCap(k), portals.Contains(Key(r.pts[0])), portals.Contains(Key(r.pts[^1])), r.h0, r.h1);
             Ribbon(buf, mat, pts, r.width, hs, col, true);
             if (!bridge) stamps.Add((pts, Add(hs, -y - .07f), r.width * .5f));
             if (!bridge && k is "motorway" or "trunk" or "primary" or "secondary" or "tertiary" or "unclassified" or "residential" or "living_street" or "pedestrian")
@@ -331,6 +331,9 @@ public static partial class TileBuilder {
     }
     /// Height of each point: ground plus 'lift'. A bridge runs straight between its two ends instead
     /// (an end that sits over water, where the way was cut at a tile edge, takes the other end's height).
+    /// Grade limit the main roads are held to along each piece (the coarse height grid can put a 9 % kink in a 5 %
+    /// motorway); minor streets follow the ground. tools/gbg-pipeline/audit.py mirrors this.
+    static float RoadCap(string kind) => kind switch { "motorway" => .055f, "trunk" => .065f, "primary" => .09f, _ => 0 };
     static float[] LineHeights(Vector2[] pts, bool bridge, float lift, float maxGrade = 0, bool portalA = false, bool portalB = false, float deckA = float.NaN, float deckB = float.NaN) {
         var h = new float[pts.Length];
         if (!bridge) {
@@ -367,8 +370,13 @@ public static partial class TileBuilder {
             // ends sampled next to a quay pick up some of the water level; keep the deck at least 1.8 m above the
             // water away from the ends, rising to it at no more than 8 % so the ends still meet the street
             float clear = Mathf.Min(WaterY + 2.4f, line + .08f * Mathf.Min(s, total - s));
-            h[k] = Mathf.Max(Mathf.Max(line, clear), Gl(pts[k])) + lift;
+            h[k] = Mathf.Max(Mathf.Max(line, clear), Gl(pts[k]));
         }
+        // ground poking up through the deck lifts it, but only as a hump within the grade, not a spike
+        float gr = maxGrade > 0 ? maxGrade : .08f; int m = pts.Length;
+        for (int k = 1; k < m - 1; k++) h[k] = Mathf.Max(h[k], h[k - 1] - gr * Vector2.Distance(pts[k - 1], pts[k]));
+        for (int k = m - 2; k > 0; k--) h[k] = Mathf.Max(h[k], h[k + 1] - gr * Vector2.Distance(pts[k + 1], pts[k]));
+        for (int k = 0; k < m; k++) h[k] += lift;
         return h;
     }
     /// Concrete headwall where a road or track goes into a tunnel: pillars and a lintel round a dark opening,
