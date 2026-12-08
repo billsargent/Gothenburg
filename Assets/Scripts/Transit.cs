@@ -47,6 +47,11 @@ public class Transit : MonoBehaviour {
         var path = Path.Combine(Application.streamingAssetsPath, "gbg", "routes.json");
         if (!File.Exists(path)) { Debug.LogWarning("no routes.json: run tools/gbg-pipeline/routes.py"); return; }
         var f = JsonUtility.FromJson<RouteFile>(File.ReadAllText(path));
+        // busy stops (four lines or more) get a longer dwell
+        var linesAt = new Dictionary<string, HashSet<string>>();
+        foreach (var d in f.routes) if (d.stops != null) foreach (var st in d.stops) if (!string.IsNullOrEmpty(st.name)) {
+            if (!linesAt.TryGetValue(st.name, out var set)) linesAt[st.name] = set = new(); set.Add(d.@ref);
+        }
         foreach (var d in f.routes) {
             if (d.mode == "ferry" || d.x.Length < 2) continue; // ferries need boats and water paths: later
             var r = new Route { mode = d.mode, line = d.@ref, name = d.name, pts = new Vector2[d.x.Length], bridge = new bool[d.x.Length], tunnel = new bool[d.x.Length] };
@@ -65,7 +70,9 @@ public class Transit : MonoBehaviour {
             for (int s = 0; s < n; s++) {
                 r.stopNames[s] = d.stops[s].name; r.stopD[s] = Mathf.Min(d.stops[s].d, r.cum[^1]); r.stopBay[s] = d.stops[s].bay;
                 if (s > 0) t += Leg(r.stopD[s] - r.stopD[s - 1], v, acc);
-                r.arrive[s] = t; t += s == 0 || s == n - 1 ? 0 : dwell; r.depart[s] = t;
+                // at the first stop it stands a while before leaving, so people can get on; none at the last
+                bool busy = d.stops[s].name != null && linesAt.TryGetValue(d.stops[s].name, out var ls) && ls.Count >= 4;
+                r.arrive[s] = t; t += s == n - 1 ? 0 : s == 0 ? (tram ? 40 : 60) : busy ? (tram ? 40 : 35) : dwell; r.depart[s] = t;
             }
             r.trip = t; r.headway = Headway(d);
             r.dest = System.Array.FindLast(r.stopNames, x => !string.IsNullOrEmpty(x)) ?? d.to ?? "";
@@ -111,18 +118,19 @@ public class Transit : MonoBehaviour {
     readonly Dictionary<string, List<(Route r, int s)>> calls = new();
     public bool HasStop(string name) => name != null && calls.ContainsKey(name);
 
-    /// Next departures from a stop: line, destination and minutes, soonest first (one per line and direction).
-    public List<(string line, string to, string mode, int min)> Departures(string stop, int max = 8) {
-        var best = new Dictionary<(string, string), (string mode, double t)>();
+    /// Next departures from a stop: line, destination, minutes and where on the ground the vehicle stops (to find
+    /// its bay), soonest first (one per line and direction).
+    public List<(string line, string to, string mode, int min, Vector2 at)> Departures(string stop, int max = 8) {
+        var best = new Dictionary<(string, string), (string mode, double t, Vector2 at)>();
         if (stop != null && calls.TryGetValue(stop, out var l))
             foreach (var (r, s) in l) {
                 double k = System.Math.Ceiling((clock - r.phase - r.depart[s]) / r.headway);
                 double t = r.phase + k * r.headway + r.depart[s];
                 var key = (r.line, r.dest);
-                if (!best.TryGetValue(key, out var b) || t < b.t) best[key] = (r.mode, t);
+                if (!best.TryGetValue(key, out var b) || t < b.t) { var p = At(r, r.stopD[s]); best[key] = (r.mode, t, new Vector2(p.x, p.z)); }
             }
-        var o = new List<(string, string, string, int)>();
-        foreach (var kv in best) o.Add((kv.Key.Item1, kv.Key.Item2, kv.Value.mode, (int)((kv.Value.t - clock) / 60)));
+        var o = new List<(string, string, string, int, Vector2)>();
+        foreach (var kv in best) o.Add((kv.Key.Item1, kv.Key.Item2, kv.Value.mode, (int)((kv.Value.t - clock) / 60), kv.Value.at));
         o.Sort((a, b) => a.Item4 != b.Item4 ? a.Item4.CompareTo(b.Item4) : string.CompareOrdinal(a.Item1, b.Item1));
         if (o.Count > max) o.RemoveRange(max, o.Count - max);
         return o;
@@ -183,9 +191,13 @@ public class Transit : MonoBehaviour {
 
     /// Point and ground height at distance d along the route; bridges run straight between their ends.
     public static Vector3 At(Route r, float d) {
+        // before the start or past the end (the back of a vehicle at its first stop): straight on along the end
+        // piece, so the vehicle keeps its heading there
+        float ext = d < 0 ? d : d > r.cum[^1] ? d - r.cum[^1] : 0;
         d = Mathf.Clamp(d, 0, r.cum[^1]);
         var (lo, hi, t) = Seg(r, d);
         var p = Vector2.Lerp(r.pts[lo], r.pts[hi], t);
+        if (ext != 0 && r.pts.Length > 1) { var end = ext < 0 ? r.pts[1] - r.pts[0] : r.pts[^1] - r.pts[^2]; if (end.sqrMagnitude > 1e-4f) p += end.normalized * ext; }
         float side = Side(r, d);
         if (side > .01f) { var dir = (Centre(r, d + 4) - Centre(r, d - 4)).normalized; p += new Vector2(dir.y, -dir.x) * side; }
         float y;
@@ -272,7 +284,7 @@ public class Transit : MonoBehaviour {
         } else {
             for (int s = Mathf.Max(1, v.doneStop + 1); s < r.stopD.Length - 1; s++) {
                 float to = r.stopD[s] - v.d; if (to < -1) { v.doneStop = s; continue; }
-                if (to < 1 && v.spd < 1) { v.dwellStop = s; v.dwellUntil = clock + (tram ? 15 : 12); limit = Mathf.Min(limit, 0); }
+                if (to < 1 && v.spd < 1) { v.dwellStop = s; v.dwellUntil = clock + Mathf.Max(tram ? 15 : 12, (r.depart[s] - r.arrive[s]) * .6f); limit = Mathf.Min(limit, 0); }
                 else limit = Mathf.Min(limit, Mathf.Max(0, to));
                 break;
             }

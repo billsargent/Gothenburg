@@ -22,15 +22,31 @@ public class BenchTmp : MonoBehaviour {
         yield return Shot("start_brunnsparken");
         var tf = Object.FindFirstObjectByType<Traffic>();
         tr.clock = 12 * 3600; Weather.I.kind = Weather.Kind.Clear; Weather.I.chosen = true; Weather.I.Snap();
-        // #31, #28: ride a tram through the centre's lights in real time, watching for jumps and timing each stop
-        yield return RideWatch(w, tr, v => v.mode == "tram", 240, "ride_tram");
-        // #28: vehicles overlapping each other at Brunnsparken and Korsvägen over a minute
-        foreach (var (tag, x, z) in new[] { ("brunnsparken", 0f, 0f), ("korsvagen", 998f, -1196f) }) {
-            yield return View(w, tag + "_above", x, z, 0f, 50f, 70f);
-            int worst = 0, inside = 0; for (int k = 0; k < 30; k++) { yield return new WaitForSeconds(2); worst = Mathf.Max(worst, Overlaps(tr)); inside = Mathf.Max(inside, CarsInTransit(tr, tf)); }
-            log.WriteLine($"{tag}: most overlapping vehicle pairs at once {worst}, most cars inside a tram or bus {inside}; transit holding {tr.Holding()}");
-            yield return View(w, tag + "_above2", x, z, 0f, 50f, 70f);
+        // #29: Mölnlycke terminal: buses turn round on a loop (no spinning on the spot), stand a while, and the board
+        // at the stop lists each line's bay
+        yield return View(w, "terminal_board", 8625f, -5952f, 270f, 1.7f, 0f);
+        yield return View(w, "terminal_above", 8635f, -5958f, 0f, 70f, 80f);
+        var fwd = new System.Collections.Generic.Dictionary<Transform, (Vector3 f, float t)>(); float worst = 0; string worstWho = "";
+        var standing = new System.Collections.Generic.Dictionary<string, float>();
+        for (float t0 = Time.time; Time.time - t0 < 150;) {
+            yield return null;
+            foreach (var part in tr.GetComponentsInChildren<Transform>()) {
+                if (part.parent == null || part.parent.parent != tr.transform || !part.parent.name.StartsWith("bus") || part != part.parent.GetChild(0)) continue;
+                if ((part.position - new Vector3(8625, part.position.y, -5960)).sqrMagnitude > 150 * 150) continue;
+                if (fwd.TryGetValue(part, out var was) && Time.time - was.t > 0) {
+                    float rate = Vector3.Angle(Vector3.ProjectOnPlane(was.f, Vector3.up), Vector3.ProjectOnPlane(part.forward, Vector3.up)) / (Time.time - was.t);
+                    if (rate > worst) { worst = rate; worstWho = $"{part.parent.name} at {part.position.x:0},{part.position.z:0}"; }
+                }
+                fwd[part] = (part.forward, Time.time);
+            }
+            foreach (var v in tr.Live()) if (v.mode == "bus" && v.atStop >= 0 && (v.pos - new Vector3(8625, v.pos.y, -5960)).sqrMagnitude < 60 * 60) {
+                string key = v.line + " " + v.dest; standing.TryGetValue(key, out var had); standing[key] = had + Time.deltaTime;
+            }
+            if (Time.time - t0 > 50 && Time.time - t0 < 50.05f) yield return Shot("terminal_above_t50");
         }
+        log.WriteLine($"terminal: fastest bus turn {worst:0} deg/s ({worstWho})");
+        foreach (var kv in standing) log.WriteLine($"   stood at the terminal: {kv.Key} {kv.Value:0} s");
+        yield return Shot("terminal_above2");
         log.WriteLine("perf " + string.Join(", ", TileBuilder.Slowest.Select(kv => $"{kv.Key} {kv.Value:0}")));
         log.WriteLine("done"); log.Close();
         Application.Quit();
