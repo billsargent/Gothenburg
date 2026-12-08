@@ -231,6 +231,42 @@ def turn_loops(shape, br, lane, R=8.0, L=14.0):
     return n_loops
 
 
+def round_corners(shape, br, lane, R=12.0, min_deg=20.0):
+    """Round a bus route's sharp corners (street corners are single points in OSM) with an arc of radius R, or
+    a tighter one where the pieces either side are short (each tangent at most 45 % of its piece), so a bus
+    turns over a few seconds rather than in an instant. A corner on a bridge or in a tunnel is left alone."""
+    k, n = 1, 0
+    while k < len(shape) - 1:
+        p0, p1, p2 = shape[k - 1], shape[k], shape[k + 1]
+        a = (p1[0] - p0[0], p1[1] - p0[1])
+        b = (p2[0] - p1[0], p2[1] - p1[1])
+        la, lb = math.hypot(*a), math.hypot(*b)
+        if la < .3 or lb < .3 or br[k]:
+            k += 1
+            continue
+        ua, ub = (a[0] / la, a[1] / la), (b[0] / lb, b[1] / lb)
+        turn = math.acos(max(-1.0, min(1.0, ua[0] * ub[0] + ua[1] * ub[1])))
+        if math.degrees(turn) < min_deg or math.degrees(turn) > 170:
+            k += 1
+            continue
+        tl = min(R * math.tan(turn / 2), .45 * la, .45 * lb)
+        r = tl / math.tan(turn / 2)
+        A = (p1[0] - ua[0] * tl, p1[1] - ua[1] * tl)
+        left = ua[0] * ub[1] - ua[1] * ub[0] > 0  # anticlockwise (x east, z north) is a left turn
+        nrm = (-ua[1], ua[0]) if left else (ua[1], -ua[0])
+        C = (A[0] + nrm[0] * r, A[1] + nrm[1] * r)
+        f0 = math.atan2(A[1] - C[1], A[0] - C[0])
+        steps = max(2, math.ceil(math.degrees(turn) / 15), int(turn * r / 2) + 1)
+        arc = [(C[0] + r * math.cos(f0 + (turn if left else -turn) * q / steps),
+                C[1] + r * math.sin(f0 + (turn if left else -turn) * q / steps)) for q in range(steps + 1)]
+        shape[k:k + 1] = arc
+        br[k:k + 1] = [br[k]] * len(arc)
+        lane[k:k + 1] = [lane[k]] * len(arc)
+        k += len(arc)
+        n += 1
+    return n
+
+
 BAY_FROM = 3000  # metres from Brunnsparken: outside the inner city, buses on two-way main roads pull into a bay
 BAY_CORE = 1200  # inside this (Inom Vallgraven, Nordstan, Centralen) no bay is guessed at all
 BAY_KINDS = {"trunk", "primary", "secondary", "tertiary", "unclassified"}
@@ -399,6 +435,7 @@ def main():
         shape, br, lane = chain(ways, r["mode"])
         if r["mode"] == "bus":
             tally["turning loops"] += turn_loops(shape, br, lane)
+            tally["rounded corners"] += round_corners(shape, br, lane)
         offs = [o for o, _, _ in lane]
         if len(shape) < 2:
             continue
