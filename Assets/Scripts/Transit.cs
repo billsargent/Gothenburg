@@ -5,7 +5,7 @@ using UnityEngine;
 /// Trams, buses and ferries running the OSM route shapes on a synthetic timetable (fixed headway per mode,
 /// a cruise speed with acceleration, a dwell at each stop). The whole network is simulated by clock time;
 /// only vehicles near the player get a GameObject. GTFS from Trafiklab replaces the timetable later.
-public class Transit : MonoBehaviour {
+public partial class Transit : MonoBehaviour {
     [System.Serializable] class RouteFile { public RouteData[] routes; }
     [System.Serializable] class StopData { public string name; public float d, bay; }
     [System.Serializable] class RouteData { public string mode, @ref, name, colour, to; public int interval; public float[] x, z; public int[] bridge; public float[] off; public float length; public StopData[] stops; }
@@ -26,7 +26,7 @@ public class Transit : MonoBehaviour {
     /// accelerates and brakes, holds at red lights (Traffic.StopAhead), keeps its distance behind the vehicle
     /// ahead, stands at each stop for a while even when late, and then catches up a little faster than it cruises.
     /// d is -1 before it is first placed.
-    class Vehicle {
+    partial class Vehicle {
         public Route r; public int k; public GameObject root; public Transform[] parts; public bool seen;
         public float d = -1, stopAt = -1, spd, lastSched = -1;
         public int dwellStop = -1, doneStop = -1; public double dwellUntil;
@@ -251,14 +251,14 @@ public class Transit : MonoBehaviour {
                     live[(r, k)] = veh = Take(r, k); veh.lastSched = d;
                     for (int s = 0; s < r.stopD.Length; s++) if (r.stopD[s] < d - 1) veh.doneStop = s; // stops already passed
                 }
-                veh.seen = true; veh.d = d; Place(veh, d);
+                veh.seen = true; veh.d = d; Place(veh, d); Pax(veh);
             }
         }
         var gone = new List<(Route, int)>();
         foreach (var kv in live) if (!kv.Value.seen && kv.Value != Riding) gone.Add(kv.Key);
-        foreach (var key in gone) { var v = live[key]; live.Remove(key); v.root.SetActive(false); Destroy(v.root); }
+        foreach (var key in gone) { var v = live[key]; live.Remove(key); PaxGone(v); v.root.SetActive(false); Destroy(v.root); }
         if (Riding != null && !Riding.seen) Leave();
-        UpdateRide();
+        UpdateRide(); MovePeople();
     }
 
     /// Where a shown vehicle goes this frame when the timetable has it at 'sched': it speeds up (to a little over
