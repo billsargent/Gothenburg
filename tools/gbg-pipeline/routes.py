@@ -21,7 +21,7 @@ import time
 
 import osmium
 
-from config import OUT_DIR, RAW_DIR
+from config import LONG_RAILS, OUT_DIR, RAW_DIR
 from tile import xz, road_of
 import gbgtile as G
 
@@ -483,6 +483,20 @@ def main():
                         x=[round(p[0], 1) for p in shape], z=[round(p[1], 1) for p in shape], bridge=br,
                         off=[round(o, 2) for o in offs],
                         length=round(cum[-1], 1), stops=stops))
+    # the long-distance trains (rail.py) run the whole line, which the strip tiles (tile.py --rail) cover
+    import rail
+    for rel in LONG_RAILS:
+        try:
+            line = rail.load(rel)
+        except FileNotFoundError:
+            print(f"no data/rail/{rel}.json: run python rail.py --rel {rel}")
+            continue
+        shape = [xz(*p) for p in line["pts"]]
+        first, last = line["stops"][0]["name"], line["stops"][-1]["name"]
+        out.append(dict(mode="train", ref="Tåg", name=f"Regionaltåg {first} – {last}", colour="", to=last,
+                        interval=120, x=[round(p[0], 1) for p in shape], z=[round(p[1], 1) for p in shape],
+                        bridge=line.get("flags") or [0] * len(shape), off=[0.0] * len(shape), length=line["length"],
+                        stops=[dict(name=st["name"], d=st["d"], bay=0) for st in line["stops"]]))
     out.sort(key=lambda r: (r["mode"], r["ref"].zfill(4), r["name"]))
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(dict(routes=out), f, ensure_ascii=False, separators=(",", ":"))

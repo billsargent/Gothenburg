@@ -13,7 +13,7 @@ from collections import defaultdict
 import osmium
 
 import gbgtile as G
-from config import CENTER_BBOX, CORRIDORS, KOMMUN_BBOX, KOMMUN_RELATION, ORIGIN_LATLON, OUT_DIR, RAW_DIR, TILE
+from config import LONG_RAIL, CENTER_BBOX, CORRIDORS, KOMMUN_BBOX, KOMMUN_RELATION, ORIGIN_LATLON, OUT_DIR, RAW_DIR, TILE
 from sweref import to_sweref
 
 N0, E0 = to_sweref(*ORIGIN_LATLON)
@@ -368,12 +368,28 @@ def main():
     ap.add_argument("--out", default=OUT_DIR)
     ap.add_argument("--no-corridors", action="store_true", help="only the bbox, not config.CORRIDORS")
     ap.add_argument("--kommun", action="store_true", help="every tile touching Göteborg municipality (not --bbox)")
+    ap.add_argument("--rail", action="store_true",
+                    help="only the strip along config.LONG_RAIL (rail.py, extract.py first): adds those tiles, keeps the rest")
     a = ap.parse_args()
+    existing = {}
+    if a.rail:
+        import rail
+        line = rail.load()
+        if a.src == ap.get_default("src"):
+            a.src = os.path.join(RAW_DIR, f"rail-{LONG_RAIL}.osm.pbf")
+        lats, lons = [p[0] for p in line["pts"]], [p[1] for p in line["pts"]]
+        a.bbox = f"{min(lats) - .03},{min(lons) - .05},{max(lats) + .03},{max(lons) + .05}"
+        a.no_corridors = True
+        with open(os.path.join(a.out, "index.json"), encoding="utf-8") as f:
+            existing = {(e["i"], e["j"]): e for e in json.load(f)["tiles"]}
     if a.kommun:
         a.bbox = ",".join(map(str, KOMMUN_BBOX))
     s, w, n, e = (float(v) for v in a.bbox.split(","))
 
-    if a.kommun:
+    if a.rail:
+        wanted = rail.strip_tiles() - set(existing)
+        print(f"rail strip: {len(wanted)} new tiles beside {len(existing)} on disk")
+    elif a.kommun:
         wanted = kommun_tiles(a.src, KOMMUN_RELATION)
     else:
         corners = [xz(la, lo) for la in (s, n) for lo in (w, e)]
@@ -534,6 +550,9 @@ def main():
                                 continue
                             t.areas.append(dict(kind=kind, name=tags.get("name"),
                                                 rings=[r2(r) for r in clipped if len(r) >= 3]))
+                            if a.rail and ak == "water":  # the whole shore, for the area's one water level (strip.py)
+                                ring = rings[0]
+                                t.areas[-1]["shore"] = ring[::max(1, len(ring) // 200)]
                             stats["areas"] += 1
 
     # businesses inside a mall's outline are indoor shops: Unity puts them along the mall's corridors
@@ -546,18 +565,22 @@ def main():
                 q["flags"] |= G.P_INDOOR
 
     # heights: a 65 x 65 grid per tile from the elevation model (heights.py)
-    from heights import tile_heights
-    tile_heights(tiles, TILE, G.HN, G.AREA_KINDS.index("water"))
+    if a.rail:
+        import strip
+        strip.heights(tiles, TILE, G.HN, G.AREA_KINDS.index("water"), [xz(*p) for p in line["pts"]], a.out, skip=set(existing))
+    else:
+        from heights import tile_heights
+        tile_heights(tiles, TILE, G.HN, G.AREA_KINDS.index("water"))
 
     os.makedirs(a.out, exist_ok=True)
     keep = {f"t_{k[0]}_{k[1]}.bin" for k, v in tiles.items() if v}
-    for old in os.listdir(a.out):
+    for old in ([] if a.rail else os.listdir(a.out)):  # --rail adds tiles and keeps the others
         if old.startswith("t_") and old.endswith(".bin"):
             os.remove(os.path.join(a.out, old))
             # a tile written again keeps its .meta (Unity would otherwise give it a new GUID)
             if old not in keep and os.path.exists(os.path.join(a.out, old + ".meta")):
                 os.remove(os.path.join(a.out, old + ".meta"))
-    index = []
+    index = [e for k, e in sorted(existing.items()) if k not in tiles or not tiles[k]]
     for key, t in sorted((k, v) for k, v in tiles.items() if v):
         name = f"t_{key[0]}_{key[1]}.bin"
         G.write(os.path.join(a.out, name), t)

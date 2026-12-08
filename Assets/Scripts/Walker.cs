@@ -11,6 +11,9 @@ public class Walker : MonoBehaviour {
 
     void Awake() { cc = GetComponent<CharacterController>(); yaw = transform.eulerAngles.y; }
 
+    /// The origin moved (Origin.Move).
+    public void Shift(Vector3 d) { cc.enabled = false; transform.position -= d; cc.enabled = true; }
+
     public void Teleport(Vector3 p, float face) {
         cc.enabled = false; transform.position = p; cc.enabled = true; yaw = face; pitch = 0; vy = 0;
         transform.rotation = Quaternion.Euler(0, yaw, 0);

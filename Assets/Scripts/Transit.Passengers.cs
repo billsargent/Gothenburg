@@ -12,6 +12,21 @@ public partial class Transit {
     class Mover { public GameObject go; public Vector3 to; public float speed, dieAt; public System.Action arrive; }
     readonly List<Mover> movers = new();
 
+    /// The origin moved (Origin.Move): routes, bus bays, shown vehicles and the people walking move with it.
+    public void Shift(Vector3 d) {
+        var d2 = new Vector2(d.x, d.z);
+        foreach (var r in routes) { for (int k = 0; k < r.pts.Length; k++) r.pts[k] -= d2; r.bounds.position -= d2; }
+        foreach (var b in Bays) {
+            b.p -= d2;
+            foreach (var a in new[] { b.inner, b.outer, b.road }) if (a != null) for (int k = 0; k < a.Length; k++) a[k] -= d2;
+        }
+        foreach (var v in live.Values) {
+            v.root.transform.position -= d;
+            foreach (var w in v.waiting) if (w) w.transform.position -= d;
+        }
+        foreach (var m in movers) { if (m.go) m.go.transform.position -= d; m.to -= d; }
+    }
+
     Vector3[] SeatsOf(Route r) => r.mode == "tram" ? VehicleMeshes.TramSeats : VehicleMeshes.BusSeats;
     float WidthOf(Route r) => r.mode == "tram" ? 2.65f : 2.55f;
 

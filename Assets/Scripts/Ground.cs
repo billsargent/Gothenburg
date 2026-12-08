@@ -6,6 +6,13 @@ public static class Ground {
     static readonly Dictionary<(int, int), GbgTile> tiles = new();
     public static void Add(GbgTile t) { lock (tiles) tiles[(t.i, t.j)] = t; }
     public static void Remove(int i, int j) { lock (tiles) tiles.Remove((i, j)); }
+    /// The origin moved (Origin.Move): shift every loaded tile and key it again.
+    public static void Shift(int di, int dj) {
+        lock (tiles) {
+            var all = new List<GbgTile>(tiles.Values); tiles.Clear();
+            foreach (var t in all) { t.Shift(di, dj); tiles[(t.i, t.j)] = t; }
+        }
+    }
 
     /// Height at x, z; outside loaded tiles it falls back to 'home' (clamped to its edge), else 0.
     public static float At(float x, float z, GbgTile home = null) {

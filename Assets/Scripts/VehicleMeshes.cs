@@ -182,6 +182,44 @@ public static class VehicleMeshes {
         Wheels(b, 1.0f, .33f, .25f, L * .3f, -L * .3f);
     }
 
+    // ---------------------------------------------------------------- long-distance train
+    /// A generic electric regional train (no operator's livery): grey with a dark blue band, high floor, 25 m cars
+    /// with a gangway between them, two bogies each and a rounded nose on the end cars.
+    public static readonly Color32 TrainGrey = new(204, 207, 210, 255), TrainBand = new(30, 46, 82, 255);
+    public const float TrainL = 25f, TrainW = 3.0f, TrainFloor = 1.15f;
+    const int TrainRows = 26;
+    public static void TrainCar(MeshBuf b, bool front, bool back) {
+        const float L = TrainL, W = TrainW, roof = 3.85f;
+        Shell(b, L, W, TrainFloor, 2.05f, 2.95f, roof, TrainBand, TrainGrey, false, false, TrainRows);
+        var dark = new Color32(46, 48, 52, 255);
+        Box(b, "vehicle", new Vector3(0, .78f, 0), new Vector3(W - .5f, .55f, L - 6f), dark);                  // equipment under the floor
+        Box(b, "vehicle", new Vector3(0, roof + .2f, 0), new Vector3(W - .5f, .2f, L - 2f), TrainGrey);        // roof fairing
+        foreach (float sz in new[] { 1f, -1f }) {
+            bool nose = sz > 0 ? front : back; float z = sz * L * .5f;
+            if (nose) {
+                // a cab end: wall, a sloped windscreen in a nose 1.6 m long, headlamps, and a coupler skirt
+                Box(b, "vehicle", new Vector3(0, (TrainFloor + roof) * .5f, z - sz * .04f), new Vector3(W, roof - TrainFloor, .08f), TrainGrey);
+                for (int q = 0; q < 8; q++) {
+                    float a = q / 8f, a1 = (q + 1) / 8f, zz = z + sz * 1.6f * (a + a1) * .5f;
+                    float top = Mathf.Lerp(roof, 1.6f, a1 * a1), w = Mathf.Lerp(W, W * .72f, a * a);
+                    Box(b, a < .45f ? "vwindow" : "vehicle", new Vector3(0, (.55f + top) * .5f, zz), new Vector3(w, top - .55f, 1.6f / 8 + .01f), a < .45f ? Color.white : TrainGrey);
+                }
+                Box(b, "vehicle", new Vector3(0, .9f, z + sz * .9f), new Vector3(W * .9f, .7f, 1.8f), TrainBand);
+                foreach (float sx in new[] { -1f, 1f }) Box(b, "lamp", new Vector3(sx * .85f, 1.25f, z + sz * 1.55f), new Vector3(.3f, .12f, .05f), sz > 0 ? Color.white : new Color32(255, 40, 30, 255));
+            } else {
+                Box(b, "vehicle", new Vector3(0, (TrainFloor + roof) * .5f, z - sz * .04f), new Vector3(W, roof - TrainFloor, .08f), TrainGrey);
+                Box(b, "tyre", new Vector3(0, (TrainFloor + roof) * .5f + .1f, z + sz * .2f), new Vector3(W - .5f, roof - TrainFloor - .2f, .4f), Color.white); // gangway bellows
+            }
+        }
+        // two bogies: a frame and two wheelsets each
+        foreach (float zc in new[] { L * .5f - 3.2f, -L * .5f + 3.2f }) {
+            Box(b, "vehicle", new Vector3(0, .55f, zc), new Vector3(W - .7f, .35f, 3.2f), dark);
+            Wheels(b, .72f, .45f, .16f, zc - 1.25f, zc + 1.25f);
+        }
+        if (front) { Box(b, "pole", new Vector3(0, roof + .75f, L * .25f), new Vector3(.08f, 1.1f, .08f), Color.white); Box(b, "pole", new Vector3(0, roof + 1.3f, L * .25f), new Vector3(1.6f, .05f, .05f), Color.white); }
+    }
+    public static readonly Vector3[] TrainSeats = Seats(TrainL, TrainW, TrainFloor, TrainRows, null, .62f);
+
     // ---------------------------------------------------------------- passengers
     /// Seat positions (seat surface, middle of one person's place) of a bus and of a tram section, matching the seat
     /// rows Shell lays out: two places per double seat.

@@ -26,6 +26,17 @@ public static partial class TileBuilder {
         public readonly List<Vector3> lamps = new(); // street lamp heads, for the lights that come on at night
         /// OSM traffic lights and crossings in the tile: "highway=traffic_signals", "crossing=traffic_signals", "crossing=zebra"
         public readonly List<(Vector2 p, string kind)> controls = new();
+        /// The origin moved (Origin.Move). The stops are the tile's own and move with it in Ground.Shift.
+        public void Shift(Vector3 d) {
+            var d2 = new Vector2(d.x, d.z);
+            go.transform.position -= d;
+            for (int k = 0; k < named.Count; k++) named[k] = (named[k].a - d2, named[k].b - d2, named[k].name);
+            foreach (var l in lanes) for (int k = 0; k < l.pts.Length; k++) l.pts[k] -= d;
+            foreach (var x in doors) x.pos -= d;
+            for (int k = 0; k < lamps.Count; k++) lamps[k] -= d;
+            for (int k = 0; k < controls.Count; k++) controls[k] = (controls[k].p - d2, controls[k].kind);
+            foreach (var ts in go.GetComponentsInChildren<TreeSet>(true)) ts.Shift(d);
+        }
     }
 
     public static IEnumerator Build(GbgTile t, Transform root, Result res) {

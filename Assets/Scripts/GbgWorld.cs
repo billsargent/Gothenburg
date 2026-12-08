@@ -76,13 +76,34 @@ public class GbgWorld : MonoBehaviour {
         var pl = Places[Mathf.Clamp(k, 0, Places.Length - 1)]; var p = Geo.World(pl.lat, pl.lon);
         StartCoroutine(GoToRoutine(p, pl.face));
     }
+    bool teleporting;
     IEnumerator GoToRoutine(Vector3 p, float face) {
-        player.frozen = true;
+        player.frozen = true; teleporting = true;
         yield return EnsureLoaded(p, 1);
         // the terrain collider can take a frame or two to be ready after a tile is built
         for (int k = 0; k < 30 && !Physics.Raycast(p + Vector3.up * 400, Vector3.down, 800); k++) yield return null;
         player.Teleport(FindGround(p), face);
-        player.frozen = false;
+        player.frozen = false; teleporting = false;
+    }
+
+    /// Move the floating origin (Origin) to the player once they are Origin.Far from it: everything in Unity
+    /// coordinates moves by whole tiles in this frame. Not while a tile is being built (it works in the old
+    /// coordinates across frames), during a teleport, or indoors (the rooms are built away from the street).
+    void Recentre() {
+        if (!Ready || building.Count > 0 || teleporting || player == null || player.indoors) return;
+        var pp = player.transform.position;
+        if (Mathf.Abs(pp.x) < Origin.Far && Mathf.Abs(pp.z) < Origin.Far) return;
+        int di = Mathf.FloorToInt(pp.x / TileBuilder.T), dj = Mathf.FloorToInt(pp.z / TileBuilder.T);
+        var d = Origin.Move(di, dj);
+        var moved = new List<KeyValuePair<(int, int), TileBuilder.Result>>(loaded); loaded.Clear();
+        foreach (var kv in moved) { kv.Value.Shift(d); loaded[(kv.Key.Item1 - di, kv.Key.Item2 - dj)] = kv.Value; }
+        entries.Clear(); foreach (var e in index.tiles) entries[(e.i - Origin.Ti, e.j - Origin.Tj)] = e;
+        Ground.Shift(di, dj);
+        player.Shift(d);
+        if (Transit.I != null) Transit.I.Shift(d);
+        if (traffic) traffic.Shift();
+        Physics.SyncTransforms();
+        Debug.Log($"origin moved by {di},{dj} tiles to {Origin.Offset.x:0},{Origin.Offset.y:0}");
     }
 
     /// Ground under p, nudged out of buildings so the walker never spawns inside one.
@@ -159,6 +180,7 @@ public class GbgWorld : MonoBehaviour {
     string street = ""; float streetAt; string boardStop; List<(string line, string to, string mode, int min, Vector2 at)> board; List<string> boardBay; float fps, fpsT; int frames;
     public string Street => street;
     void Update() {
+        Recentre();
         frames++; fpsT += Time.unscaledDeltaTime; if (fpsT > .5f) { fps = frames / fpsT; frames = 0; fpsT = 0; }
         var kb = Keyboard.current;
         if (Ready && !TitleScreen.Open && Controls.Down(Act.SkipTime) && Transit.I != null && !Transit.I.IsRiding) Transit.I.clock += 3600;
@@ -200,7 +222,7 @@ public class GbgWorld : MonoBehaviour {
         var p = player.transform.position;
         var inside = Interiors.I != null ? Interiors.I.Where : null;
         Shadowed(new Rect(24, 18, 900, 40), inside ?? (string.IsNullOrEmpty(street) ? "Göteborg" : street), big);
-        Shadowed(new Rect(26, 56, 900, 22), $"x {p.x:0} z {p.z:0}   tile {Mathf.FloorToInt(p.x / 512)},{Mathf.FloorToInt(p.z / 512)}   tiles {loaded.Count}{(Busy ? " (loading)" : "")}   {fps:0} fps{(player.Flying ? "   FLYING" : "")}   cars {(traffic ? traffic.Count : 0)}   {ClockText()}", small);
+        Shadowed(new Rect(26, 56, 900, 22), $"x {p.x + Origin.Offset.x:0} z {p.z + Origin.Offset.y:0}   tile {Mathf.FloorToInt(p.x / 512) + Origin.Ti},{Mathf.FloorToInt(p.z / 512) + Origin.Tj}   tiles {loaded.Count}{(Busy ? " (loading)" : "")}   {fps:0} fps{(player.Flying ? "   FLYING" : "")}   cars {(traffic ? traffic.Count : 0)}   {ClockText()}", small);
         var tr = Transit.I;
         if (tr != null && tr.RideInfo != "") Shadowed(new Rect(26, 84, 1200, 30), tr.RideInfo, small);
         var hint = Interiors.I != null && Interiors.I.Hint != "" ? Interiors.I.Hint : tr != null ? tr.Hint : "";
