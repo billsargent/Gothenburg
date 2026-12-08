@@ -40,6 +40,7 @@ public class GbgWorld : MonoBehaviour {
 
     IEnumerator Start() {
         Application.targetFrameRate = -1;
+        if (System.Environment.CommandLine.Contains("-mute")) AudioListener.volume = 0; // test runs in the background
         Lighting();
         gameObject.AddComponent<Sky>().Init(sun); gameObject.AddComponent<Weather>().Init(); gameObject.AddComponent<Ambience>().Init();
         var path = Path.Combine(Application.streamingAssetsPath, "gbg", "index.json");
