@@ -337,10 +337,14 @@ public partial class Transit : MonoBehaviour {
     }
 
     /// Track or road surface under a point: the terrain (pressed flat under tracks) or a bridge deck.
-    static Vector3 Surface(Vector3 p) {
-        if (Physics.Raycast(p + Vector3.up * 6, Vector3.down, out var hit, 14, 1 << TileBuilder.GroundLayer)) return new Vector3(p.x, hit.point.y + .05f, p.z);
+    /// The ray starts 1.5 m up, or 6 m on the route's own bridges (whose decks can sit above the line between their
+    /// ends): from 6 m everywhere it hit any overpass less than 6 m above the track, and the vehicle hopped onto it.
+    static Vector3 Surface(Vector3 p, bool deck) {
+        float up = deck ? 6 : 1.5f;
+        if (Physics.Raycast(p + Vector3.up * up, Vector3.down, out var hit, up + 8, 1 << TileBuilder.GroundLayer)) return new Vector3(p.x, hit.point.y + .05f, p.z);
         return p;
     }
+    static bool OnBridge(Route r, float d) { var (lo, hi, _) = Seg(r, Mathf.Clamp(d, 0, r.cum[^1])); return r.bridge[lo] || r.bridge[hi]; }
 
     void Place(Vehicle v, float d) {
         var r = v.r; float gap = .35f;
@@ -348,7 +352,8 @@ public partial class Transit : MonoBehaviour {
             float f = d - s * (r.sectionLen + gap), b = f - r.sectionLen;
             float df = TunnelDepth(r, f, out _, out _, out _), db = TunnelDepth(r, b, out _, out _, out _);
             // underground: no snapping to the surface above, and hidden once wholly inside (unless you ride it)
-            var pf = df > 0 ? At(r, f) : Surface(At(r, f)); var pb = db > 0 ? At(r, b) : Surface(At(r, b)); var pm = df > 0 || db > 0 ? At(r, (f + b) * .5f) : Surface(At(r, (f + b) * .5f));
+            var pf = df > 0 ? At(r, f) : Surface(At(r, f), OnBridge(r, f)); var pb = db > 0 ? At(r, b) : Surface(At(r, b), OnBridge(r, b));
+            var pm = df > 0 || db > 0 ? At(r, (f + b) * .5f) : Surface(At(r, (f + b) * .5f), OnBridge(r, (f + b) * .5f));
             bool hide = df > 3.5f && db > 3.5f && v != Riding;
             if (v.parts[s].gameObject.activeSelf == hide) v.parts[s].gameObject.SetActive(!hide);
             var dir = pf - pb; if (dir.sqrMagnitude < .01f) dir = Vector3.forward;

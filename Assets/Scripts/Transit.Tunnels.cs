@@ -5,16 +5,19 @@ using UnityEngine;
 /// at Hammarkullen, but the tiles draw nothing there: riding through, you saw the underside of the ground and the
 /// town above. So each tunnel near the player gets a tube along the route: a floor with ballast and rails, walls,
 /// a roof and a lamp every 25 m. Walls and roof stop 0.3 m under the ground, so near a portal, where the line is
-/// still shallow, the tube opens into a cutting instead of poking out of the hillside.
+/// still shallow, the tube opens into a cutting instead of poking out of the hillside. The tiles at both portals
+/// set the depth, so they are loaded as soon as the tunnel is near, however long it is.
 public partial class Transit {
     const float TubeHalf = 6.2f, TubeHigh = 6.4f, TubeStep = 4f;
     readonly Dictionary<(int, int, int, int), (GameObject go, Rect area)> tubes = new();
-    float tubeCheck;
+    float tubeCheck; readonly List<Vector3> asked = new();
 
     void Tunnels() {
         if (Time.time < tubeCheck || GbgWorld.I == null || !GbgWorld.I.player) return;
         tubeCheck = Time.time + .5f;
         var pp = GbgWorld.I.player.transform.position; var c = new Vector2(pp.x, pp.z);
+        foreach (var q in asked) GbgWorld.I.Want(q, false); // asked again below while still needed
+        asked.Clear();
         const float near = 900, far = 1400;
         var drop = new List<(int, int, int, int)>();
         foreach (var kv in tubes) if (Dist(kv.Value.area, c) > far) drop.Add(kv.Key);
@@ -33,7 +36,7 @@ public partial class Transit {
                 if (Dist(area, c) > near) continue;
                 // the depth comes from the ground at both portals: wait until their tiles are there
                 var pa = At(r, r.cum[a]); var pb = At(r, r.cum[b]);
-                if (!GbgWorld.I.IsLoaded(pa) || !GbgWorld.I.IsLoaded(pb)) continue;
+                if (!GbgWorld.I.IsLoaded(pa) || !GbgWorld.I.IsLoaded(pb)) { GbgWorld.I.Want(pa); GbgWorld.I.Want(pb); asked.Add(pa); asked.Add(pb); continue; }
                 tubes[key] = (Tube(r, r.cum[a], r.cum[b]), area);
             }
         }
