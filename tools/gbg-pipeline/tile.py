@@ -28,6 +28,9 @@ def xz(lat, lon):
 ROAD_WIDTH = dict(motorway=12, trunk=10, primary=9, secondary=8, tertiary=7, unclassified=6, residential=6,
                   living_street=5, service=4, pedestrian=6, footway=2.5, cycleway=2.5, path=2, steps=2.5,
                   track=3, other=4)
+# least width of two-way streets that cars and buses use, and of one-way ones (#30)
+MIN_WIDTH = dict(primary=9, secondary=8, tertiary=7.5, unclassified=6.5, residential=6.5, living_street=5.5)
+MIN_ONEWAY = 3.6
 ROAD_ALIAS = {"motorway_link": "motorway", "trunk_link": "trunk", "primary_link": "primary",
               "secondary_link": "secondary", "tertiary_link": "tertiary", "road": "unclassified",
               "bridleway": "path", "corridor": "footway", "busway": "service"}
@@ -61,6 +64,10 @@ def road_of(tags):
         or ROAD_WIDTH[kind]
     # roundabouts are one-way even where the way carries no oneway tag
     ring = tags.get("junction") in ("roundabout", "circular") and tags.get("oneway") != "no"
+    # a little room for vehicles to pass: two-way streets get at least two lanes they fit in, one-way at least one
+    oneway = tags.get("oneway") in ("yes", "1", "-1") or hw in ("motorway", "motorway_link") or ring
+    if kind in MIN_WIDTH:
+        width = max(width, MIN_ONEWAY if oneway else MIN_WIDTH[kind])
     flags = (G.F_BRIDGE if tags.get("bridge", "no") != "no" else 0) \
         | (G.F_TUNNEL if tags.get("tunnel", "no") not in ("no", "building_passage") else 0) \
         | (G.F_ONEWAY if tags.get("oneway") in ("yes", "1", "-1") or hw in ("motorway", "motorway_link") or ring else 0) \
