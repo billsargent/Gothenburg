@@ -1,0 +1,145 @@
+using System.Collections;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+/// Route audit (bench script: bash AgentScripts/bench.sh AgentScripts/RouteAudit.cs.txt).
+///
+/// Loads the map piece by piece along every tram and bus route and checks, every 2 m of each route, the height a
+/// vehicle rides at (Transit.At, then the surface below as Transit.Place finds it). Writes
+/// AgentScripts/route_audit.csv (kind, route, distance along it, x, z, value) and a summary in log.txt, and takes
+/// a screenshot of the worst few of each kind. Kinds:
+///   bump      the ride height changes by more than 0.35 m over 2 m (a step a vehicle would jump at)
+///   steep     the ride height climbs more than 10 % over 10 m outside tunnels and bridges
+///   floating  the vehicle rides more than 1 m above the ground away from bridges and tunnels
+///   no_tube   more than 2 m under the ground (in a tunnel) where no tunnel tube was built
+///   overpass  something within 6 m above the track (an overpass); vehicles must not snap onto it
+public class BenchTmp : MonoBehaviour {
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
+    static void Boot() { if (System.Environment.CommandLine.Contains("-bench")) new GameObject("bench").AddComponent<BenchTmp>(); }
+
+    string dir; StreamWriter log;
+    class Issue { public string kind; public Transit.Route r; public float d, value; public Vector3 p; }
+    readonly List<Issue> issues = new();
+
+    IEnumerator Start() {
+        dir = Path.Combine(Application.dataPath, "..", "AgentScripts"); Directory.CreateDirectory(dir);
+        log = new StreamWriter(Path.Combine(dir, "log.txt")) { AutoFlush = true };
+        Screen.SetResolution(1600, 900, FullScreenMode.Windowed);
+        Application.logMessageReceived += (m, st, ty) => { if (ty is LogType.Error or LogType.Exception) log.WriteLine($"{ty}: {m}\n{st}"); };
+        var w = GbgWorld.I; while (!w.Ready) yield return null;
+        var tr = Transit.I;
+        yield return new WaitForSeconds(2);
+        if (TitleScreen.I != null) { TitleScreen.I.Begin(0); yield return null; while (w.player.frozen) yield return null; }
+        tr.clock = 12 * 3600; tr.timeScale = 0; Weather.I.kind = Weather.Kind.Clear; Weather.I.chosen = true; Weather.I.Snap();
+        float t0 = Time.realtimeSinceStartup;
+
+        // every route sample by tile
+        const float Step = 2;
+        var routes = tr.routes.Where(r => r.mode is "tram" or "bus").ToList();
+        var byTile = new Dictionary<(int, int), List<(Transit.Route r, float d)>>();
+        foreach (var r in routes)
+            for (float d = 0; d <= r.cum[^1]; d += Step) {
+                var p = Transit.At(r, d); var key = (Mathf.FloorToInt(p.x / 512), Mathf.FloorToInt(p.z / 512));
+                if (!byTile.TryGetValue(key, out var l)) byTile[key] = l = new(); l.Add((r, d));
+            }
+        // only tiles on the map (a route can run on past its edge)
+        foreach (var k in byTile.Keys.ToList()) if (!File.Exists(Path.Combine(Application.streamingAssetsPath, "gbg", $"t_{k.Item1}_{k.Item2}.bin"))) byTile.Remove(k);
+        log.WriteLine($"{routes.Count} routes, {byTile.Values.Sum(l => l.Count)} samples in {byTile.Count} tiles");
+        var csv = new StreamWriter(Path.Combine(dir, "route_audit.csv")) { AutoFlush = true };
+        csv.WriteLine("kind,mode,line,route,d,x,z,value"); int written = 0;
+
+        // visit the tiles: each stop loads the ring round it and checks the 3 x 3 tiles in the middle
+        var left = new HashSet<(int, int)>(byTile.Keys); int visits = 0;
+        var prev = new Dictionary<Transit.Route, (float d, float y)>();
+        while (left.Count > 0) {
+            var here = w.player.transform.position; var hk = (Mathf.FloorToInt(here.x / 512), Mathf.FloorToInt(here.z / 512));
+            var c = left.OrderBy(k => Mathf.Abs(k.Item1 - hk.Item1) + Mathf.Abs(k.Item2 - hk.Item2)).First();
+            var at = new Vector3((c.Item1 + .5f) * 512, 0, (c.Item2 + .5f) * 512);
+            w.player.frozen = true; w.player.Teleport(new Vector3(at.x, Ground.Land(at.x, at.z) + 2, at.z), 0);
+            float tw = Time.time; yield return null;
+            while ((!w.IsLoaded(at) || w.Busy) && Time.time - tw < 60) yield return null;
+            yield return new WaitForSeconds(1.2f); // tunnel tubes are made every half second, once their tiles are in
+            while (w.Busy && Time.time - tw < 90) yield return null;
+            var tubes = FindObjectsByType<MeshRenderer>(FindObjectsSortMode.None).Where(m => m.name == "tunnel tube").Select(m => m.bounds).ToList();
+            for (int di = -1; di <= 1; di++) for (int dj = -1; dj <= 1; dj++) {
+                var k = (c.Item1 + di, c.Item2 + dj);
+                if (!left.Remove(k) || !byTile.TryGetValue(k, out var samples)) continue;
+                foreach (var (r, d) in samples) Check(r, d, tubes);
+            }
+            for (; written < issues.Count; written++) { var i = issues[written]; csv.WriteLine($"{i.kind},{i.r.mode},{i.r.line},\"{i.r.name}\",{i.d:0},{i.p.x:0.0},{i.p.z:0.0},{i.value:0.00}"); }
+            if (++visits % 20 == 0) log.WriteLine($"  {visits} visits, {left.Count} tiles left, {issues.Count} issues: " +
+                string.Join(", ", issues.GroupBy(i => i.kind).Select(g => $"{g.Key} {g.Count()}")) + $" ({Time.realtimeSinceStartup - t0:0}s)");
+        }
+
+        // results
+        csv.Close();
+        log.WriteLine($"{visits} visits in {Time.realtimeSinceStartup - t0:0}s");
+        foreach (var g in issues.GroupBy(i => i.kind).OrderBy(g => g.Key)) {
+            // the same spot shows on every route through it: count places (20 m) as well
+            int places = g.Select(i => (Mathf.RoundToInt(i.p.x / 20), Mathf.RoundToInt(i.p.z / 20))).Distinct().Count();
+            log.WriteLine($"{g.Key}: {g.Count()} samples at {places} places; worst " +
+                          string.Join(", ", g.OrderByDescending(i => i.value).Take(5).Select(i => $"{i.r.mode} {i.r.line} at {i.p.x:0},{i.p.z:0} ({i.value:0.00})")));
+        }
+        // pictures of the worst three places of each kind
+        foreach (var g in issues.GroupBy(i => i.kind)) {
+            int n = 0; var seen = new HashSet<(int, int)>();
+            foreach (var i in g.OrderByDescending(i => i.value)) {
+                if (!seen.Add((Mathf.RoundToInt(i.p.x / 60), Mathf.RoundToInt(i.p.z / 60)))) continue;
+                yield return View(w, i);
+                yield return Shot($"audit_{i.kind}_{n}");
+                if (++n == 3) break;
+            }
+        }
+        log.WriteLine("done"); log.Close();
+        Application.Quit();
+    }
+
+    /// Height a vehicle rides at: as Transit.Place does it.
+    static float RideY(Transit.Route r, float d, out float depth, out bool bridge) {
+        var p = Transit.At(r, d); depth = Transit.TunnelDepth(r, d, out _, out _, out _);
+        int k = 0; while (k + 1 < r.cum.Length && r.cum[k + 1] < d) k++;
+        bridge = r.bridge[k] || r.bridge[Mathf.Min(k + 1, r.bridge.Length - 1)];
+        if (depth > 0) return p.y;
+        float up = bridge ? 6 : 1.5f;
+        return Physics.Raycast(p + Vector3.up * up, Vector3.down, out var hit, up + 8, 1 << TileBuilder.GroundLayer) ? hit.point.y + .05f : p.y;
+    }
+
+    void Check(Transit.Route r, float d, List<Bounds> tubes) {
+        var p = Transit.At(r, d);
+        float y = RideY(r, d, out float depth, out bool bridge);
+        float g = Ground.Land(p.x, p.z);
+        void Add(string kind, float v) => issues.Add(new Issue { kind = kind, r = r, d = d, value = v, p = new Vector3(p.x, y, p.z) });
+        if (d >= 2) {
+            float y0 = RideY(r, d - 2, out float dep0, out _);
+            if (Mathf.Abs(y - y0) > .35f) Add("bump", Mathf.Abs(y - y0));
+        }
+        if (d >= 10 && depth <= 0 && !bridge) {
+            float y0 = RideY(r, d - 10, out float dep0, out bool br0);
+            if (dep0 <= 0 && !br0 && Mathf.Abs(y - y0) / 10 > .10f) Add("steep", Mathf.Abs(y - y0) / 10);
+        }
+        if (depth <= 0 && !bridge && y - g > 1) Add("floating", y - g);
+        if (g - y > 2 && !tubes.Any(b => b.Contains(new Vector3(p.x, y + 1, p.z)))) Add("no_tube", g - y);
+        if (depth <= 0 && !bridge && Physics.Raycast(new Vector3(p.x, y + 6, p.z), Vector3.down, out var hit, 5.5f, 1 << TileBuilder.GroundLayer) && hit.point.y > y + 1.5f)
+            Add("overpass", hit.point.y - y);
+    }
+
+    IEnumerator View(GbgWorld w, Issue i) {
+        var a = Transit.At(i.r, Mathf.Max(0, i.d - 14)); var b = new Vector3(i.p.x, i.p.y, i.p.z);
+        var dir = b - a; dir.y = 0; if (dir.sqrMagnitude < .01f) dir = Vector3.forward; dir.Normalize();
+        var eye = b - dir * 14 + Vector3.up * 1.2f; eye.y = Mathf.Max(eye.y, a.y + 1.2f);
+        w.player.frozen = true; w.player.Teleport(eye, Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg);
+        float tw = Time.time; yield return null;
+        while ((!w.IsLoaded(b) || w.Busy) && Time.time - tw < 60) yield return null;
+        yield return new WaitForSeconds(1.2f);
+        w.player.Teleport(eye, Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg);
+        w.player.cam.transform.localRotation = Quaternion.Euler(8, 0, 0);
+        log.WriteLine($"audit_{i.kind}: {i.r.mode} {i.r.line} {i.r.name} d {i.d:0} at {i.p.x:0},{i.p.z:0} value {i.value:0.00}");
+    }
+
+    IEnumerator Shot(string name) {
+        yield return new WaitForSeconds(.5f); yield return new WaitForEndOfFrame();
+        ScreenCapture.CaptureScreenshot(Path.Combine(dir, name + ".png")); yield return null; yield return null;
+    }
+}

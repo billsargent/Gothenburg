@@ -17,6 +17,10 @@ public class GbgWorld : MonoBehaviour {
     public IEnumerable<(Vector2 p, string kind)> TrafficControls() { foreach (var r in loaded.Values) foreach (var c in r.controls) yield return c; }
     public IEnumerable<Vector3> Lamps() { foreach (var r in loaded.Values) foreach (var l in r.lamps) yield return l; }
     public bool IsLoaded(Vector3 p) => loaded.ContainsKey(TileAt(p));
+    /// Tiles something needs before the player gets near (the far end of a tunnel ahead, which sets its depth):
+    /// loaded first, whatever their distance, and kept until let go.
+    readonly HashSet<(int, int)> wanted = new();
+    public void Want(Vector3 p, bool on = true) { if (on) wanted.Add(TileAt(p)); else wanted.Remove(TileAt(p)); }
     public Walker player;
     GbgIndex index; readonly Dictionary<(int, int), GbgIndex.Entry> entries = new();
     readonly Dictionary<(int, int), TileBuilder.Result> loaded = new();
@@ -36,6 +40,7 @@ public class GbgWorld : MonoBehaviour {
 
     IEnumerator Start() {
         Application.targetFrameRate = -1;
+        if (System.Environment.CommandLine.Contains("-mute")) AudioListener.volume = 0; // test runs in the background
         Lighting();
         gameObject.AddComponent<Sky>().Init(sun); gameObject.AddComponent<Weather>().Init(); gameObject.AddComponent<Ambience>().Init();
         var path = Path.Combine(Application.streamingAssetsPath, "gbg", "index.json");
@@ -158,13 +163,15 @@ public class GbgWorld : MonoBehaviour {
             var pp = player.transform.position; var c = new Vector2(pp.x, pp.z);
             // nearest missing tile within the load radius
             (int, int)? best = null; float bd = float.MaxValue;
+            foreach (var key in wanted) if (!loaded.ContainsKey(key) && entries.ContainsKey(key)) { float d = DistToTile(c, key); if (d < bd) { bd = d; best = key; } } // nearest first
+            if (best.HasValue) { yield return LoadTile(best.Value); continue; }
             foreach (var key in entries.Keys) {
                 if (loaded.ContainsKey(key)) continue;
                 float d = DistToTile(c, key); if (d < loadRadius && d < bd) { bd = d; best = key; }
             }
             if (best.HasValue) { yield return LoadTile(best.Value); continue; }
             var drop = new List<(int, int)>();
-            foreach (var kv in loaded) if (DistToTile(c, kv.Key) > unloadRadius) drop.Add(kv.Key);
+            foreach (var kv in loaded) if (DistToTile(c, kv.Key) > unloadRadius && !wanted.Contains(kv.Key)) drop.Add(kv.Key);
             foreach (var key in drop) { Free(loaded[key].go); loaded.Remove(key); Ground.Remove(key.Item1, key.Item2); }
             if (drop.Count > 0) { Neighbours(); if (traffic) traffic.MarkDirty(); }
             yield return wait;
