@@ -21,7 +21,7 @@ import time
 
 import osmium
 
-from config import OUT_DIR, RAW_DIR
+from config import OUT_DIR, RAW_DIR, TILE
 from tile import xz, road_of
 import gbgtile as G
 
@@ -170,6 +170,58 @@ def chain(ways, mode="bus"):
         flags += [br] * (len(pts) - start)
         offs += [off] * (len(pts) - start)
     return out, flags, offs
+
+
+def developed(tiles_dir):
+    """The built tiles (i, j), from the tile index next to routes.json."""
+    with open(os.path.join(tiles_dir, "index.json"), encoding="utf-8") as f:
+        return {(e["i"], e["j"]) for e in json.load(f)["tiles"]}
+
+
+def inside(p, tiles, margin=60.0):
+    """Whether p and everything within 'margin' metres of it (on a square) lies on built tiles."""
+    return all((math.floor((p[0] + dx) / TILE), math.floor((p[1] + dz) / TILE)) in tiles
+               for dx in (-margin, 0, margin) for dz in (-margin, 0, margin))
+
+
+def clip_to_built(shape, br, lane, stop_pts, tiles):
+    """Keep a route on the built map. A route that leaves it is cut to its stretch on the map with the most stops,
+    and at each cut end it turns round and runs back over that stretch (the reversal becomes a turning loop),
+    so vehicles and riders never drive off the edge. Returns (shape, br, lane, back_start, back_end), or None
+    when no stretch is on the map; back_start/back_end say whether the start or end was mirrored."""
+    ins = [inside(p, tiles) for p in shape]
+    if all(ins):
+        return shape, br, lane, False, False
+    runs, k = [], 0
+    while k < len(shape):
+        if not ins[k]:
+            k += 1
+            continue
+        j = k
+        while j + 1 < len(shape) and ins[j + 1]:
+            j += 1
+        runs.append((k, j))
+        k = j + 1
+
+    def score(run):
+        a, b = run
+        pts = shape[a:b + 1]
+        n = sum(1 for q in stop_pts if min(math.dist(q, p) for p in pts[::2] or pts) < 40)
+        return n, sum(math.dist(p, q) for p, q in zip(pts, pts[1:]))
+    if not runs:
+        return None
+    a, b = max(runs, key=score)
+    if score((a, b))[0] < 2:
+        return None
+    sh, bb, ln = shape[a:b + 1], br[a:b + 1], lane[a:b + 1]
+    back_start, back_end = a > 0, b < len(shape) - 1
+    if back_end:  # out to the edge and back again (the reversed copy keeps each point's offset: right of travel)
+        sh, bb, ln = sh + sh[-2::-1], bb + bb[-2::-1], ln + ln[-2::-1]
+    if back_start:
+        n = b - a + 1
+        first = (sh[:n][::-1], bb[:n][::-1], ln[:n][::-1])
+        sh, bb, ln = first[0][:-1] + sh, first[1][:-1] + bb, first[2][:-1] + ln
+    return sh, bb, ln, back_start, back_end
 
 
 def turn_loops(shape, br, lane, R=8.0, L=14.0):
@@ -347,12 +399,14 @@ def lane_of(tags):
     return off, (w * .5 if kind in BAY_KINDS else 0.0), w * .5
 
 
-def project(shape, cum, p, from_d):
-    """Distance along the shape of the point nearest to p, searching forward from from_d."""
+def project(shape, cum, p, from_d, to_d=float("inf")):
+    """Distance along the shape of the point nearest to p, searching forward from from_d (up to to_d)."""
     best, bd = from_d, float("inf")
     for k in range(len(shape) - 1):
         if cum[k + 1] < from_d - 1:
             continue
+        if cum[k] > to_d:
+            break
         (x0, z0), (x1, z1) = shape[k], shape[k + 1]
         dx, dz = x1 - x0, z1 - z0
         l2 = dx * dx + dz * dz
@@ -426,6 +480,7 @@ def main():
     tally = Counter()
     print(f"bus_bay tags: {sum(map(len, tagged_nodes.values()))} stops")
     out = []
+    tiles = developed(os.path.dirname(a.out))
     for r in rels:
         ways = [geo[w] for w in r["ways"] if w in geo]
         if len(ways) < 2:
@@ -433,6 +488,20 @@ def main():
         if r["mode"] != "bus":
             ways = [(p, b, (0.0, 0.0, 0.0)) for p, b, _ in ways]
         shape, br, lane = chain(ways, r["mode"])
+        seq = [(si, nid, 1, 1) for si, nid in enumerate(r["stops"])]
+        cut = clip_to_built(shape, br, lane, [nodes[i][0] for i in r["stops"] if i in nodes], tiles)
+        if cut is None:
+            tally["off the map"] += 1
+            continue
+        shape, br, lane, back_start, back_end = cut
+        if back_start or back_end:
+            tally["turned at the map edge"] += 1
+            S = [(si, nid) for si, nid, _, _ in seq]
+            legs = [S[:0:-1]] if back_start else []
+            legs += [S] + ([S[-2::-1]] if back_end else [])
+            seq = [(si, nid, q + 1, len(legs)) for q, leg in enumerate(legs) for si, nid in leg]
+            if r["mode"] != "bus":
+                turn_loops(shape, br, lane, R=14.0, L=20.0)
         if r["mode"] == "bus":
             tally["turning loops"] += turn_loops(shape, br, lane)
             tally["rounded corners"] += round_corners(shape, br, lane)
@@ -444,15 +513,17 @@ def main():
             cum.append(cum[-1] + math.dist(p, q))
         stops, d = [], 0.0
         pnames = [(nodes[i][1] if t == "n" and i in nodes else wname.get(i, "")) for t, i in r["plats"]]
-        for si, nid in enumerate(r["stops"]):
+        for si, nid, leg, n_legs in seq:
             if nid not in nodes:
                 continue
             p, name = nodes[nid]
             if not name and si < len(pnames):
                 name = pnames[si]
-            dd, off = project(shape, cum, p, d)
+            dd, off = project(shape, cum, p, d, cum[-1] * leg / n_legs + 80)  # within its own leg
             if off > 60:
                 continue  # stop not on this shape (bad relation); skip it
+            if stops and stops[-1]["name"] == name and dd - stops[-1]["d"] < 400:
+                continue  # the same stop again round a turnaround at the map edge: it stops there once
             d = dd
             st = dict(name=name, d=round(dd, 1))
             k = min(range(len(shape)), key=lambda q: abs(cum[q] - dd))
