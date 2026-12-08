@@ -24,6 +24,8 @@ public static partial class TileBuilder {
         public readonly List<Door> doors = new(); // businesses you can go into
         public readonly List<GbgTile.Stop> stops = new();
         public readonly List<Vector3> lamps = new(); // street lamp heads, for the lights that come on at night
+        /// OSM traffic lights and crossings in the tile: "highway=traffic_signals", "crossing=traffic_signals", "crossing=zebra"
+        public readonly List<(Vector2 p, string kind)> controls = new();
     }
 
     public static IEnumerator Build(GbgTile t, Transform root, Result res) {
@@ -75,6 +77,12 @@ public static partial class TileBuilder {
         foreach (var r in t.roads) if ((r.flags & GbgTile.FTunnel) != 0 && r.pts.Length > 1) { portals.Add(Key(r.pts[0])); portals.Add(Key(r.pts[^1])); }
         foreach (var r in t.rails) if ((r.flags & GbgTile.FTunnel) != 0 && r.pts.Length > 1) { portals.Add(Key(r.pts[0])); portals.Add(Key(r.pts[^1])); }
         var lampLines = new List<(Vector2[] pts, float[] hs, float w, string kind, bool oneway)>();
+        var xings = new List<Vector2>(); // crossings painted on the road
+        foreach (var q in t.pois) {
+            if (!(q.kind.StartsWith("highway=") || q.kind.StartsWith("crossing="))) continue;
+            res.controls.Add((q.p, q.kind));
+            if (q.kind is "crossing=zebra" or "crossing=traffic_signals") xings.Add(q.p);
+        }
         foreach (var r in t.roads) {
             if ((r.flags & GbgTile.FTunnel) != 0 || r.pts.Length < 2) continue;
             string k = r.Kind; string mat; float y; Color32 col = Color.white;
@@ -95,6 +103,7 @@ public static partial class TileBuilder {
             if (portals.Contains(Key(r.pts[0]))) Portal(roads, pts[0], pts[0] - pts[1], hs[0] - y, r.width + .6f);
             if (portals.Contains(Key(r.pts[^1]))) Portal(roads, pts[^1], pts[^1] - pts[^2], hs[^1] - y, r.width + .6f);
             if (k is not ("footway" or "path" or "steps" or "cycleway" or "track" or "pedestrian")) {
+                foreach (var x in xings) if (LineDist(r.pts, x) < r.width * .5f + .5f) Zebra(buf, pts, hs, x, r.width);
                 var p3 = new Vector3[pts.Length]; for (int q = 0; q < pts.Length; q++) p3[q] = new(pts[q].x, hs[q], pts[q].y);
                 res.lanes.Add(new Lane { pts = p3, kind = k, width = r.width, oneway = (r.flags & GbgTile.FOneway) != 0 });
             }
@@ -391,6 +400,21 @@ public static partial class TileBuilder {
         Box(b, "concrete", At(w * .5f + pw * .5f, (y - .5f + top) * .5f, t * .5f), new Vector3(pw, top - y + .5f, t), face);
         Box(b, "concrete", At(0, (y + clear + top) * .5f, t * .5f), new Vector3(w, top - y - clear, t), face);
         Box(b, "paint", At(0, y + clear * .5f, t + 1.5f), new Vector3(w + .2f, clear + .2f, .1f), face, new Color32(8, 9, 11, 255));
+    }
+
+    /// A pedestrian crossing across the road at x: white bars 0.5 m wide and 3 m long along the road, 1 m apart.
+    static void Zebra(MeshBuf b, Vector2[] pts, float[] hs, Vector2 x, float width) {
+        int best = 0; float bd = float.MaxValue;
+        for (int k = 0; k < pts.Length; k++) { float d = (pts[k] - x).sqrMagnitude; if (d < bd) { bd = d; best = k; } }
+        int a = Mathf.Max(0, best - 1), c = Mathf.Min(pts.Length - 1, best + 1); if (a == c) return;
+        var dir = (pts[c] - pts[a]).normalized; var side = new Vector2(dir.y, -dir.x);
+        var mid = pts[best] + dir * Vector2.Dot(x - pts[best], dir); // on the road's centre line
+        float y = hs[best] + .009f, half = width * .5f - .3f;
+        for (float o = -half + .25f; o <= half - .25f + .01f; o += 1f) {
+            var m = mid + side * o; Vector2 l = dir * 1.5f, w = side * .25f;
+            b.Quad("paint", new(m.x - l.x - w.x, y, m.y - l.y - w.y), new(m.x + l.x - w.x, y, m.y + l.y - w.y), new(m.x + l.x + w.x, y, m.y + l.y + w.y), new(m.x - l.x + w.x, y, m.y - l.y + w.y),
+                Vector2.zero, Vector2.up, Vector2.one, Vector2.right, Color.white);
+        }
     }
 
     static float[] Add(float[] h, float d) { var o = new float[h.Length]; for (int k = 0; k < h.Length; k++) o[k] = h[k] + d; return o; }
